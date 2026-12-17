@@ -84,6 +84,11 @@ def produce(args, cfg):
         p.produce(args.topic, key=str(key), value=json.dumps(msg))
         if i % 500 == 0:
             p.poll(0)
+    # End-of-stream marker: its event time is 2 min past the slice, so the watermark
+    # passes the last real window and Flink emits it. Jobs drop it after watermarking.
+    t_end = t0 + pd.Timedelta(hours=cfg["hours"]) + pd.Timedelta(minutes=2)
+    p.produce(args.topic, key="__EOS__", value=json.dumps(
+        dict(eos=True, event_time=to_ms(t_end), produce_wall_ms=int(time.time() * 1000))))
     p.flush()
     meta = dict(t0_ms=to_ms(t0), burst_start_ms=to_ms(b0), burst_end_ms=to_ms(b1),
                 accel=args.accel, n_events=len(rows), wall_start_ms=int(wall0 * 1000))
@@ -103,7 +108,7 @@ def verify(args, cfg):
     c.assign([TopicPartition(args.topic, 0, 0)])
     got = []
     idle = 0
-    while len(got) < expect_total and idle < 10:
+    while len(got) < expect_total + 1 and idle < 10:
         m = c.poll(1.0)
         if m is None:
             idle += 1
@@ -113,7 +118,8 @@ def verify(args, cfg):
         idle = 0
         got.append(json.loads(m.value()))
     c.close()
-    df = pd.DataFrame(got)
+    n_eos = sum(1 for g in got if g.get("eos"))
+    df = pd.DataFrame([g for g in got if not g.get("eos")])
     b0m, b1m = to_ms(b0), to_ms(b1)
     got_burst = int(((df.event_time >= b0m) & (df.event_time < b1m)).sum())
     got_syn = int(df.synthetic.sum())
@@ -122,11 +128,12 @@ def verify(args, cfg):
     print(f"{'total events':28}{expect_total:>14}{len(df):>14}")
     print(f"{'events in burst window':28}{expect_burst:>14}{got_burst:>14}")
     print(f"{'synthetic (burst) events':28}{expect_syn:>14}{got_syn:>14}")
+    print(f"end-of-stream markers: {n_eos} (expected 1)")
     print(f"burst window (event time): {b0} .. {b1}")
     span_wall = (df.produce_wall_ms.max() - df.produce_wall_ms.min()) / 1000
     span_ev = (df.event_time.max() - df.event_time.min()) / 1000
     print(f"event span {span_ev:.0f}s sent over {span_wall:.0f}s wall -> measured accel {span_ev / span_wall:.1f}x")
-    ok = (len(df), got_burst, got_syn) == (expect_total, expect_burst, expect_syn)
+    ok = (len(df), got_burst, got_syn, n_eos) == (expect_total, expect_burst, expect_syn, 1)
     print("MATCH" if ok else "MISMATCH")
     sys.exit(0 if ok else 1)
 
