@@ -15,6 +15,7 @@ import pandas as pd
 from confluent_kafka.admin import AdminClient
 from simulate import CFG, load_slice
 from producer import reset_topic
+from profiles import PROFILES
 from collect import collect
 
 REST = "http://localhost:8081"
@@ -45,8 +46,8 @@ def fresh_taskmanagers(n=2):
     sys.exit("task managers did not come back")
 
 
-def submit(args_list):
-    r = subprocess.run(["docker", "exec", "jobmanager", "flink", "run", "-d", "-py",
+def submit(args_list, env=()):
+    r = subprocess.run(["docker", "exec", *sum((["-e", e] for e in env), []), "jobmanager", "flink", "run", "-d", "-py",
                         "/opt/jobs/job_test.py", "-pyfs", "/opt/jobs/common.py"] + args_list,
                        capture_output=True, text=True)
     m = re.search(r"JobID (\w{32})", r.stdout + r.stderr)
@@ -95,17 +96,21 @@ def main():
     ap.add_argument("--strategy", required=True)
     ap.add_argument("--recovery", default="resume")
     ap.add_argument("--accel", type=float, default=60.0)
+    ap.add_argument("--profile", default="default", help="default | short (1x, see profiles.py)")
     ap.add_argument("--settle", type=int, default=12, help="seconds to wait after the replay ends")
     a = ap.parse_args()
-    cfg = {**CFG, "shedding": a.strategy, "recovery": a.recovery}
+    cfg = {**CFG, "shedding": a.strategy, "recovery": a.recovery, **PROFILES[a.profile]}
     tag = a.strategy if a.recovery == "resume" else f"{a.strategy}_{a.recovery}"
+    if a.profile != "default":
+        tag += "_" + a.profile
+    env = [f"SPALAB_WINDOW_S={int(cfg['window_min'] * 60)}", f"SPALAB_SLIDE_S={int(cfg['slide_min'] * 60)}"]
     out = f"flink_test_{tag}"
     cap = capacity(cfg)
     fresh_taskmanagers()
     order, started = next_run_order(), datetime.datetime.utcnow().isoformat(timespec="seconds")
 
     admin = AdminClient({"bootstrap.servers": "localhost:9092"})
-    warmup(admin, cap, a.accel, cfg["bucket_s"])
+    warmup(admin, cap, 60.0, cfg["bucket_s"])   # JIT warm-up is always at 60x (short)
     reset_topic(admin, "events")
     for t in (out, out + "_ev"):        # fresh, explicitly created: a job that starts while a
         reset_topic(admin, t)           # topic is still being deleted loses its first windows
@@ -114,11 +119,11 @@ def main():
                  "--accel", str(a.accel), "--bucket-s", str(cfg["bucket_s"]), "--seed", str(cfg["seed"])]
     if a.recovery != "resume":
         args_list += ["--recovery", a.recovery]
-    jid = submit(args_list)
+    jid = submit(args_list, env)
     try:
         print(f"run {order}: job {jid} running; cap={cap:.3f}/s -> replaying at {a.accel}x")
-        subprocess.run([sys.executable, str(HERE / "producer.py"), "--accel", str(a.accel)],
-                       check=True)
+        subprocess.run([sys.executable, str(HERE / "producer.py"), "--accel", str(a.accel),
+                        "--profile", a.profile], check=True)
         time.sleep(a.settle)
         print("job state after replay:", job_state(jid))
     finally:
@@ -131,7 +136,7 @@ def main():
         df["run_order"], df["run_started_utc"] = order, started      # for order-effect checks
         df.to_csv(f"results/flink_{name}_{tag}.csv", index=False)
     row = dict(run_order=order, run_started_utc=started, strategy=a.strategy, recovery=a.recovery,
-               accel=a.accel, job_id=jid, warmup_job=True, taskmanagers_restarted=True,
+               accel=a.accel, profile=a.profile, job_id=jid, warmup_job=True, taskmanagers_restarted=True,
                events=len(e), dropped=int((e.admitted == 0).sum()))
     log = "results/flink_run_log.csv"
     pd.concat([pd.read_csv(log) if os.path.exists(log) else pd.DataFrame(), pd.DataFrame([row])]

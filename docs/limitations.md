@@ -35,6 +35,13 @@ simulator (`results.md`, T6 and F7). What is *not* established:
   comparison is simulator-only.
 - One seed per strategy; the simulator side has five.
 
+A 1x re-run on a short slice (`results.md`, T6S: `random` and `ratelimit`) puts measured T_perf
+in the same units as the simulated one: 70 s and 54 s against 29 s and 30 s, with measured T_acc
+equal to the simulated 300 s. So the simulator's T_perf (and hence the ratio, 10 simulated against
+4 to 6 measured) is optimistic, because it models no pipeline latency floor and a service rate
+equal to nominal capacity. That check is on a 20-minute, 5-minute-window slice with one run per
+strategy, not on the main configuration.
+
 Also established: the Flink ground-truth window counts match the simulator's exactly (111
 windows x 20 keys), and the drop counts of `ratelimit` and `value` match within one event while
 `random` and `reweight` shed about 15% fewer (the estimator-lag finding in `results.md`).

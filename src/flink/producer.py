@@ -13,6 +13,7 @@ import argparse, json, time
 import numpy as np, pandas as pd
 from confluent_kafka import Producer, Consumer, TopicPartition
 from confluent_kafka.admin import AdminClient, NewTopic
+from profiles import PROFILES
 from simulate import CFG, load_slice, inject_burst, burst_profile  # noqa: F401
 
 EPOCH = pd.Timestamp("1970-01-01")
@@ -103,8 +104,9 @@ def produce(args, cfg):
     meta = dict(t0_ms=to_ms(t0), burst_start_ms=to_ms(b0), burst_end_ms=to_ms(b1),
                 accel=args.accel, n_events=len(rows), wall_start_ms=int(wall0 * 1000))
     pathlib.Path("results").mkdir(exist_ok=True)
-    json.dump(meta, open("results/flink_run_meta.json", "w"), indent=1)
-    print("done in %.1fs; wrote results/flink_run_meta.json" % (time.time() - wall0))
+    meta_path = "results/flink_run_meta.json" if args.profile == "default" else f"results/flink_run_meta_{args.profile}.json"
+    json.dump(meta, open(meta_path, "w"), indent=1)
+    print("done in %.1fs; wrote %s" % (time.time() - wall0, meta_path))
 
 
 def verify(args, cfg):
@@ -159,6 +161,7 @@ if __name__ == "__main__":
     ap.add_argument("--shape", default=CFG["burst_shape"])
     ap.add_argument("--mult", type=float, default=CFG["burst_mult"])
     ap.add_argument("--seed", type=int, default=CFG["seed"])
+    ap.add_argument("--profile", default="default", help="default | short (see profiles.py)")
     args = ap.parse_args()
-    cfg = {**CFG, "burst_shape": args.shape, "burst_mult": args.mult, "seed": args.seed}
+    cfg = {**CFG, "burst_shape": args.shape, "burst_mult": args.mult, "seed": args.seed, **PROFILES[args.profile]}
     (verify if args.verify else produce)(args, cfg)

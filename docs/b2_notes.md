@@ -66,3 +66,6 @@ Measured T_acc = 600 s for all four strategies. Measured T_perf is reported thre
 window-key) is unusable: key sparsity puts the pre-burst p95 near 9.6 s, so T_perf is NaN.
 Window-level latency (min over keys) has 1-minute resolution, so its "60 s" is the first
 post-burst window. Details in `docs/results.md`. No parameters were tuned.
+
+## T6S (1x short slice)
+random and ratelimit at 1x, 20 event-min, window 5 min/slide 30 s. Measured T_acc 300 (= sim). Measured T_perf 70/54 s against 29/30 simulated. No parameters tuned. Pre-burst p95 is already 1.4-1.7 s (2.5 s in minute 1), so the pipeline's latency floor eats most of the 2 s SLA headroom.

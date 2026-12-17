@@ -232,6 +232,56 @@ def t6():
     print("  at 60x replay the simulator's 2 s corresponds to about 33 ms of wall time, below the pipeline's noise floor.")
 
 
+def t6_short():
+    """T6S: the 1x short-slice comparison (profile `short`: 20 event-min, window 5 min, slide 30 s,
+    5x step burst at minute 8 for 2 min). Wall time = event time, so the 2 s SLA is the same unit on
+    both sides. Truth for the error is the simulator's un-shed windowed count; the 2-hour run showed
+    the Flink ground-truth job equals it exactly, and no backpressure run was made at 1x.
+    T_perf (measured) = t_perf of the per-event rolling-30 s p95 of produce->processed latency."""
+    print("T6S 1x short-slice: simulated vs measured")
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "flink"))
+    from profiles import SHORT
+    from simulate import CFG, run, load_slice, inject_burst, windowed
+    from metrics import window_error, t_acc, t_perf
+    strategies = [s for s in ("random", "ratelimit") if os.path.exists(f"{RES}/flink_events_{s}_short.csv")]
+    if not need("data/processed/nyc_events.parquet") or not strategies:
+        return
+    rows = []
+    for sh in strategies:
+        cfg = {**CFG, **SHORT, "shedding": sh, "recovery": "resume"}
+        r = run(cfg); b1 = r["burst_end"]
+        ev, t0, t1 = load_slice(cfg["dataset"], cfg["hours"], cfg["start"])
+        b0 = b1 - pd.Timedelta(minutes=cfg["burst_len_min"])
+        ev = inject_burst(ev, b0, b1, cfg["burst_mult"], np.random.default_rng(cfg["seed"]), cfg["burst_shape"])
+        ev["ones"] = 1.0
+        keys = ev.key.value_counts().head(cfg["top_k"]).index.tolist()
+        truth = windowed(ev, cfg, t0, t1, keys, "ones")
+        f = pd.read_csv(f"{RES}/flink_test_{sh}_short.csv", parse_dates=["window_end"]); f["key"] = f.key.astype(str)
+        test = (f.pivot(index="window_end", columns="key", values="weighted")
+                  .reindex(index=truth.index, columns=[str(k) for k in keys]).fillna(0.0))
+        test.columns = truth.columns
+        err = window_error(truth, test)
+        err.rename("relative_error").rename_axis("window_end").reset_index().to_csv(f"{RES}/flink_error_{sh}_short.csv", index=False)
+        E = pd.read_csv(f"{RES}/flink_events_{sh}_short.csv")
+        A = E[E.admitted == 1].copy(); A["t"] = pd.to_datetime(A.event_time_ms, unit="ms")
+        ep = (A.set_index("t").lat_ms.sort_index() / 1000).rolling("30s").quantile(0.95)
+        ep = ep.groupby(ep.index.floor("s")).last().reindex(pd.date_range(t0, t1, freq="1s")).ffill()
+        ep.rename("p95_s").rename_axis("t").reset_index().to_csv(f"{RES}/flink_p95_{sh}_short.csv", index=False)
+        ta, tp = t_acc(err, b1, cfg["tau"]), t_perf(ep, b1, cfg["sla_s"])
+        pre = ep[ep.index < b0]
+        rows.append({"strategy": sh,
+                     "T_acc sim": r["T_acc"], "T_acc measured": ta,
+                     "T_perf sim": r["T_perf"], "T_perf measured": tp,
+                     "ratio sim": round(r["ratio"], 1), "ratio measured": round(ta / tp, 1) if tp and tp > 0 else np.nan,
+                     "dropped sim": r["dropped"], "dropped measured": int((E.admitted == 0).sum()),
+                     "peak error sim": round(r["peak_err"], 3), "peak error measured": round(float(err.max()), 3),
+                     "peak p95 sim (s)": round(float(r["p95"].max()), 2), "peak p95 measured (s)": round(float(ep.max()), 2),
+                     "pre-burst max p95 measured (s)": round(float(pre.max()), 2)})
+    t = pd.DataFrame(rows); t.to_csv(f"{RES}/T6S_short_1x.csv", index=False)
+    open(f"{RES}/T6S_short_1x.md", "w").write(t.to_markdown(index=False))
+    print(t.T.to_string(header=False))
+
+
 def f3():
     """F3: T_acc against window length, y = W reference line, error bars = std over seeds."""
     print("F3  T_acc vs window length (results/grid_C.csv)")
@@ -365,7 +415,7 @@ def f5():
     print("  saved figures/F5_spike_latency_vs_error.png")
 
 
-SECTIONS = {"T1": t1, "T2": t2, "T5": t5, "T6": t6, "F3": f3, "F5": f5, "F7": f7}
+SECTIONS = {"T1": t1, "T2": t2, "T5": t5, "T6": t6, "T6S": t6_short, "F3": f3, "F5": f5, "F7": f7}
 
 if __name__ == "__main__":
     for name in (sys.argv[1:] or list(SECTIONS)):

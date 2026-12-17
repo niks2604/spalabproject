@@ -297,6 +297,54 @@ Measured latency table (`results/T6_measured_latency.csv`):
 | ratelimit | 0.36 | 2.27 | 136 | 1.84 |
 | value | 0.34 | 1.67 | 100 | 1.06 |
 
+## 1x short-slice comparison: T_perf in matching units (T6S)
+
+To remove the 60x time compression, `random` and `ratelimit` were re-run at **1x** (wall time =
+event time, so the 2 s SLA is the same unit on both sides) on a short slice: NYC 2024-01-15
+10:00, 20 event-minutes, window 5 min, slide 30 s, 5x step burst at minute 8 for 2 min,
+capacity 3x pre-burst rate (3.03 events/s), seed 42, recovery = resume. The simulator was run on
+the identical config. One run per strategy. Table: `results/T6S_short_1x.csv`; code: `T6S` in
+`final_results.py`; profile: `src/flink/profiles.py` (`--profile short`).
+Measured T_perf = `t_perf` of the per-event rolling-30 s p95 of produce-to-processed latency (1 s
+resolution), SLA 2 s, 30 s hold. Measured error is against the simulator's un-shed counts (no
+backpressure run at 1x; the 2-hour run showed the Flink truth job equals them exactly).
+
+| | random sim | random measured | ratelimit sim | ratelimit measured |
+|:--|--:|--:|--:|--:|
+| T_acc (s) | 300 | **300** | 300 | **300** |
+| T_perf (s) | 29 | **70** | 30 | **54** |
+| ratio T_acc/T_perf | 10.3 | 4.3 | 10.0 | 5.6 |
+| events dropped | 142 | 87 | 141 | 141 |
+| peak error | 0.222 | 0.140 | 0.219 | 0.210 |
+| peak p95 latency (s) | 6.2 | 35.7 | 4.0 | 18.3 |
+
+What this shows, as measured:
+
+- **T_acc = 300 s = W on both strategies**, matching the simulator. The measured error curve is
+  not noisy: 12 consecutive windows above tau, then exactly 0 from 300 s after burst end on.
+  (The expected extra noise from ~20 events per key per window did not appear in the tail;
+  the plateau is fairly flat, 0.134 to 0.140 for `random`, 0.20 to 0.21 for `ratelimit`.)
+- **T_perf is measured in the same units now, and is worse than simulated**: 70 s and 54 s
+  against 29 s and 30 s. The real pipeline's backlog is far larger than the model's
+  (peak p95 18 to 36 s against 4 to 6 s), i.e. the effective service rate is below the nominal
+  capacity, as found for the 60x runs. Consequently the measured ratio T_acc / T_perf is 4 to
+  6, not 10. The qualitative claim stands (the latency alert clears in about a minute while
+  accuracy stays wrong for a full 5-minute window), but the factor is smaller than the
+  simulator says.
+- **The pipeline's own latency floor is about 1.4 to 1.7 s** in steady state (and 2.5 s in the
+  first minute, a cold-start effect), against ~0 in the simulator. That leaves only about 0.3 to
+  0.6 s of headroom to the 2 s SLA, which lengthens measured T_perf independently of backlog.
+- **Estimator lag shows in the headline metrics here**, unlike in the 60x runs. `random` dropped
+  87 events against 141 for `ratelimit` (simulator: 142 and 141), left a peak p95 of 35.7 s
+  against 18.3 s, and took 70 s against 54 s to recover, while having lower peak error (0.140
+  against 0.210). `ratelimit` sheds exactly as the simulator does, so it is the control. This
+  is the predicted direction (under-shedding leaves more backlog), but it is one run per
+  strategy and the T_perf difference is 16 s; treat it as consistent with the mechanism, not
+  as proof. The under-shedding is larger on this sparse slice (-39% against -15% on the
+  2-hour slice).
+- `results/flink_run_log.csv`: the new rows carry an added `profile` column (`short`); older
+  rows have it empty.
+
 ## Estimator lag: why probabilistic shedding does not transfer from simulation to a streaming operator
 
 **Finding.** Two of the five shedding strategies (`random` and `reweight`, which share one

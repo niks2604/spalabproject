@@ -1,5 +1,5 @@
 """Pieces shared by the Flink jobs (runs inside the Flink containers)."""
-import json, time
+import json, os, time
 
 from pyflink.common import Types, WatermarkStrategy, Duration, Time
 from pyflink.common.serialization import SimpleStringSchema
@@ -11,7 +11,8 @@ from pyflink.datastream.functions import ProcessWindowFunction
 from pyflink.datastream.window import SlidingEventTimeWindows
 
 BOOT = "kafka:19092"          # broker address as seen from inside the compose network
-WINDOW_MIN, SLIDE_MIN = 10, 1
+WINDOW_S = int(os.environ.get("SPALAB_WINDOW_S", 600))     # default: 10 min window, 1 min slide
+SLIDE_S = int(os.environ.get("SPALAB_SLIDE_S", 60))        # (client-side, read at job build time)
 OOO_SECONDS = 1               # watermark out-of-orderness bound
 HEADER = "window_end_ms,key,count,weighted,max_produce_wall_ms,emit_wall_ms"
 
@@ -84,5 +85,5 @@ class WindowCount(ProcessWindowFunction):
 
 def windowed_counts(stream):
     return (stream.key_by(lambda e: e["key"], key_type=Types.STRING())
-            .window(SlidingEventTimeWindows.of(Time.minutes(WINDOW_MIN), Time.minutes(SLIDE_MIN)))
+            .window(SlidingEventTimeWindows.of(Time.seconds(WINDOW_S), Time.seconds(SLIDE_S)))
             .process(WindowCount(), Types.STRING()))
