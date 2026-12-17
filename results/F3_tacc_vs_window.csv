@@ -1,0 +1,7 @@
+recovery,window_min,mean,std,n
+repair,5,60.0,0.0,5
+repair,10,60.0,0.0,5
+repair,30,60.0,0.0,5
+resume,5,300.0,0.0,5
+resume,10,600.0,0.0,5
+resume,30,1752.0,26.832815729997478,5
