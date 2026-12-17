@@ -1,29 +1,134 @@
 # Results
 
-*(Tables T1–T6 and figures F1–F7 are added by `src/analysis/final_results.py`; this file
-currently holds the findings written so far.)*
+Everything below comes from the CSVs in `results/` (the file for each table is named
+beside it) and the figures in `figures/`. Unless a section says otherwise, the setup is:
+NYC yellow-taxi trips, two hours from 2024-01-15 10:00; a 5x step burst for 2 minutes at
+minute 30, whose extra events are resampled from the burst window; a 10-minute sliding window
+with a 1-minute slide; the top 20 keys; capacity set to 3x the pre-burst arrival rate
+(2.98 events/s) with a 5-second token bucket; tau = 5%, met for 3 consecutive windows; SLA
+p95 latency of 2 s sustained for 30 s; five seeds (42 to 46), shown as mean ± standard
+deviation. **T_perf is the simulator's modelled latency, not a measured one** (see
+`docs/limitations.md`).
 
-## Method note: cold-JVM handling for measured latency
+## Shedding strategy and recovery strategy (T1)
 
-Measured latency is the point of the Flink runs, so start-up effects have to be kept out
-of it. The cluster's TaskManagers are restarted before every run, because each job leaks
-direct memory in them and a series of jobs ends in an out-of-memory crash. A freshly
-restarted JVM has not compiled its hot paths yet, so the first job after a restart is
-slower for reasons that have nothing to do with shedding. Two measures are used together:
+Table T1 (`results/T1_shedding_x_recovery.csv`) crosses the five shedding strategies with the
+four recovery strategies. Figures: `figures/sim_shedding.png` (error against time by shedding
+strategy) and `figures/sim_recovery.png` (by recovery strategy).
 
-1. **A throwaway warmup job after every restart.** It runs the same operator chain on a
-   separate topic for 15 event-minutes of the stream (about 15 seconds at 60x), and its
-   output is discarded. This warms the TaskManager JVM.
-2. **The first 10 event-minutes of every run are excluded from latency analysis.** Each
-   job starts a new Python worker process, and a JVM warmup does not warm that. In an
-   early run the first few minutes of event time carried a start-up backlog (about 1.3 s
-   of wall-clock latency draining to about 30 ms), so the pre-burst latency baseline and
-   T_perf use only events and windows from 10 minutes in, which is also where the first
-   full 10-minute window ends.
+| shedding     | recovery   |   seeds | T_acc (s)   | T_perf (s)   | ratio        | peak error    | area (err·s)   |
+|:-------------|:-----------|--------:|:------------|:-------------|:-------------|:--------------|:---------------|
+| backpressure | resume     |       5 | 120 ± 0     | 127.4 ± 0.5  | 0.94 ± 0.00  | 0.205 ± 0.009 | 31.7 ± 1.0     |
+| backpressure | hold       |       5 | 120 ± 0     | 127.4 ± 0.5  | 0.94 ± 0.00  | 0.205 ± 0.009 | 31.7 ± 1.0     |
+| backpressure | repair     |       5 | 120 ± 0     | 127.4 ± 0.5  | 0.94 ± 0.00  | 0.205 ± 0.009 | 31.7 ± 1.0     |
+| backpressure | rebuild    |       5 | 120 ± 0     | 127.4 ± 0.5  | 0.94 ± 0.00  | 0.205 ± 0.009 | 31.7 ± 1.0     |
+| random       | resume     |       5 | 600 ± 0     | 26.2 ± 15.8  | 18.94 ± 4.02 | 0.197 ± 0.011 | 118.1 ± 9.9    |
+| random       | hold       |       5 | 600 ± 0     | 25.8 ± 15.4  | 19.16 ± 3.82 | 0.206 ± 0.017 | 134.2 ± 10.7   |
+| random       | repair     |       5 | 60 ± 0      | 26.2 ± 15.8  | 1.89 ± 0.40  | 0.197 ± 0.011 | 26.3 ± 1.0     |
+| random       | rebuild    |       5 | 300 ± 0     | 26.2 ± 15.8  | 9.47 ± 2.01  | 0.197 ± 0.011 | 68.7 ± 4.9     |
+| reweight     | resume     |       5 | 588 ± 27    | 26.2 ± 15.8  | 18.52 ± 4.35 | 0.084 ± 0.015 | 54.4 ± 7.0     |
+| reweight     | hold       |       5 | 600 ± 0     | 25.8 ± 15.4  | 19.16 ± 3.82 | 0.083 ± 0.013 | 59.7 ± 5.7     |
+| reweight     | repair     |       5 | 60 ± 0      | 26.2 ± 15.8  | 1.89 ± 0.40  | 0.197 ± 0.011 | 26.3 ± 1.0     |
+| reweight     | rebuild    |       5 | 300 ± 0     | 26.2 ± 15.8  | 9.47 ± 2.01  | 0.197 ± 0.011 | 68.7 ± 4.9     |
+| ratelimit    | resume     |       5 | 600 ± 0     | 31.0 ± 0.0   | 19.35 ± 0.00 | 0.194 ± 0.015 | 117.1 ± 8.2    |
+| ratelimit    | hold       |       5 | 600 ± 0     | 31.0 ± 0.0   | 19.35 ± 0.00 | 0.194 ± 0.015 | 117.1 ± 8.2    |
+| ratelimit    | repair     |       5 | 60 ± 0      | 31.0 ± 0.0   | 1.94 ± 0.00  | 0.194 ± 0.015 | 25.9 ± 1.4     |
+| ratelimit    | rebuild    |       5 | 300 ± 0     | 31.0 ± 0.0   | 9.68 ± 0.00  | 0.194 ± 0.015 | 68.1 ± 4.4     |
+| value        | resume     |       5 | 600 ± 0     | 31.0 ± 0.0   | 19.35 ± 0.00 | 0.193 ± 0.007 | 116.7 ± 3.8    |
+| value        | hold       |       5 | 600 ± 0     | 31.0 ± 0.0   | 19.35 ± 0.00 | 0.193 ± 0.007 | 116.7 ± 3.8    |
+| value        | repair     |       5 | 60 ± 0      | 31.0 ± 0.0   | 1.94 ± 0.00  | 0.193 ± 0.007 | 26.0 ± 0.2     |
+| value        | rebuild    |       5 | 300 ± 0     | 31.0 ± 0.0   | 9.68 ± 0.00  | 0.193 ± 0.007 | 67.9 ± 1.6     |
 
-Every results CSV from a Flink run carries `run_order` and `run_started_utc` columns, and
-`results/flink_run_log.csv` has one row per run, so an order effect can be checked if the
-latency numbers look odd.
+Without recovery, every strategy that sheds events carries the full accuracy debt: T_acc is
+600 s, one window length, while T_perf is 26 to 31 s, so the ratio is about 19. Choosing which
+events to drop changes how wrong the result is, not for how long: `reweight` cuts the peak
+relative error from about 0.2 to 0.084 by scaling surviving events up, but its T_acc stays at
+588 ± 27 s. Backpressure is the control: it sheds nothing, so its error comes only from delay,
+T_acc (120 s) is shorter than T_perf (127 s), and the ratio is 0.94; it pays for that with a
+latency recovery four to five times slower than the dropping strategies (127 s against 26 to 31 s).
+The only things that shorten the debt are the recovery strategies that replay data:
+`repair` brings T_acc to 60 s and `rebuild` to 300 s, while `hold` makes no difference.
+
+Two features of the table are consequences of the simulator's definitions and not findings. The
+backpressure rows are identical across all four recoveries, because backpressure drops nothing,
+so repair and rebuild have nothing to replay (and `hold` is skipped for it). The `reweight` rows
+under `repair` and `rebuild` equal the `random` rows, because the simulator sets every weight
+to 1 when dropped events are replayed, so reweighting is discarded in those rows.
+
+## What repair costs (T2)
+
+Table T2 (`results/T2_recovery_cost.csv`) prices each recovery strategy. Worker-seconds are the
+events replayed divided by the capacity: repair replays the dropped events and rebuild replays
+the whole window. The cost per second saved is worker-seconds divided by the T_acc saved against
+`resume`. The first block is the default configuration (five seeds); the second is the original
+Phase I configuration (the 2024-01-01 slice, capacity 2.16/s, one seed), which reproduces the
+numbers first recorded in `CLAUDE.md` (see `docs/phase1_reproduction.md`).
+
+| configuration                                     | recovery                  | T_acc (s)   | T_acc saved (s)   | replayed events   | worker-s    | cost per s saved   |
+|:--------------------------------------------------|:--------------------------|:------------|:------------------|:------------------|:------------|:-------------------|
+| capacity 2.98/s, slice 2024-01-15 10:00 (5 seeds) | resume                    | 600 ± 0     | 0 ± 0             | 0 ± 0             | 0.0 ± 0.0   | n/a                |
+| capacity 2.98/s, slice 2024-01-15 10:00 (5 seeds) | hold                      | 600 ± 0     | 0 ± 0             | 0 ± 0             | 0.0 ± 0.0   | n/a                |
+| capacity 2.98/s, slice 2024-01-15 10:00 (5 seeds) | repair                    | 60 ± 0      | 540 ± 0           | 187 ± 18          | 62.8 ± 5.9  | 0.12 ± 0.01        |
+| capacity 2.98/s, slice 2024-01-15 10:00 (5 seeds) | rebuild                   | 300 ± 0     | 300 ± 0           | 1041 ± 0          | 349.7 ± 0.0 | 1.17 ± 0.00        |
+| capacity 2.98/s, slice 2024-01-15 10:00 (5 seeds) | rebuild/repair efficiency |             |                   |                   |             | 10.1 ± 1.0x        |
+| capacity 2.16/s, slice 2024-01-01 (seed 42)       | resume                    | 600         | 0                 | 0                 | 0.0         |                    |
+| capacity 2.16/s, slice 2024-01-01 (seed 42)       | hold                      | 720         | -120              | 0                 | 0.0         | -0.00              |
+| capacity 2.16/s, slice 2024-01-01 (seed 42)       | repair                    | 60          | 540               | 995               | 460.6       | 0.85               |
+| capacity 2.16/s, slice 2024-01-01 (seed 42)       | rebuild                   | 300         | 300               | 2077              | 961.6       | 3.21               |
+| capacity 2.16/s, slice 2024-01-01 (seed 42)       | rebuild/repair efficiency |             |                   |                   |             | 3.8x               |
+
+Repair removes 540 of the 600 seconds of debt for about 63 worker-seconds, 0.12 per second
+saved, while rebuild removes 300 seconds for about 350 worker-seconds, 1.17 per second saved.
+Repair is therefore about 10 times more cost-efficient than rebuild at this provisioning
+(10.1 ± 1.0 across seeds; 9.7 on seed 42 alone). `hold` buys nothing, and in the original
+configuration it is worse than doing nothing (T_acc 720 s against 600 s).
+
+**Dependence on provisioning.** The cost advantage of repair over rebuild depends on how heavily the system is overloaded.
+Repair is 3.8 times more cost-efficient than rebuild at capacity 2.16 events/s (the original
+2024-01-01 slice, 13,790 events) and 9.7 times at 2.98 events/s on seed 42 (10.1 on the five-seed mean; the
+2024-01-15 10:00 slice, 8,690 events), because repair's cost scales with the number of dropped events while
+rebuild's scales with the number of events in the window: the efficiency ratio is
+(window events / 300 s saved) / (dropped events / 540 s saved), which is 2,077 / 995 x 1.8
+in the first case and 1,041 / 194 x 1.8 in the second (rows in
+`results/old_config_repair_cost.csv` and the `compare_recovery.py` output). A sweep of
+`capacity_mult` on a fixed slice, to map the ratio as a function of provisioning, is future
+work and has not been run.
+
+## T_acc tracks the window length, and falls slightly short in long windows
+
+**Finding.** T_acc follows the window length W: 300, 600 and about 1752 s for 5-, 10- and
+30-minute windows. It is not exactly W. T_acc is the time at which the error first falls
+under tau, not the time at which the last dropped event leaves the window. How far T_acc
+falls short of W depends on how large the hole is relative to the window.
+
+**Why.** At burst end the dropped events make up a share of the window's events that
+shrinks as the window grows: 25% for 5 minutes, 18% for 10 and 8.5% for 30 (peak relative
+error 0.275, 0.197 and 0.092). The hole scrolls out over the two minutes the burst lasted,
+so the error falls to tau before the last dropped event leaves. In the 30-minute window
+the peak error is only about twice tau, so the crossing happens almost a full slide early.
+In the 5-minute window the error is still three times tau one slide before the hole is
+gone, so it crosses in the last slide. Reproduce with
+`python src/analysis/window_shortfall.py` (rows in `results/window_shortfall.csv`; five
+seeds, `random` shedding, `resume` recovery).
+
+| window | slide | T_acc per seed (s) | mean shortfall from W (s) | error one slide before the hole is gone (tau = 0.05) |
+|---|---|---|---|---|
+| 5 min | 60 s | 300, 300, 300, 300, 300 | 0 | 0.168 |
+| 5 min | 15 s | 300, 300, 285, 300, 300 | 3 | 0.059 |
+| 10 min | 60 s | 600, 600, 600, 600, 600 | 0 | 0.115 |
+| 10 min | 15 s | 585, 585, 585, 585, 570 | 18 | 0.033 |
+| 30 min | 60 s | 1800, 1740, 1740, 1740, 1740 | 48 | 0.042 |
+| 30 min | 15 s | 1755, 1740, 1740, 1740, 1725 | 60 | 0.011 |
+
+**Reading the table.** Two effects combine. The shortfall grows with the window length
+(3, 18 and 60 s at a 15-second slide) as the hole becomes a smaller share of the window.
+The one-minute slide then rounds it to a multiple of 60 s, which hides it for the 5- and
+10-minute windows, where the error one slide early is still above tau, and shows it for
+the 30-minute window, where the error one slide early is already below tau on four of
+five seeds. The 1752 s in the headline table is therefore four runs at 1740 s and one at
+1800 s. The statement for the report is that T_acc tracks the window length to within
+one slide, and that the finer the slide and the longer the window, the more the exact
+crossing precedes W.
 
 ## Burst-load normalisation: why T_acc invariance needs it
 
@@ -84,54 +189,56 @@ accuracy threshold tau (5%) each marked as a horizontal line, and marks the mome
 quantity crosses back under its line: latency at or before the burst's end, error a full
 window length later. The latency excursion during the burst stays visible in the plot.
 
-## T_acc tracks the window length, and falls slightly short in long windows
+## Bengaluru against NYC (T5)
 
-**Finding.** T_acc follows the window length W: 300, 600 and about 1752 s for 5-, 10- and
-30-minute windows. It is not exactly W. T_acc is the time at which the error first falls
-under tau, not the time at which the last dropped event leaves the window. How far T_acc
-falls short of W depends on how large the hole is relative to the window.
+Table T5 (`results/T5_nyc_vs_blr.csv`; Bengaluru runs in `results/T5_blr_runs.csv`) runs the same
+simulator on the Bengaluru stream (two hours from 2023-06-05 13:00, 7,763 events,
+capacity 3.17/s, 16 roads) with `resume` recovery. Figure: `figures/blr_shedding.png`; the
+synthetic-stream validation is `figures/blr_synthetic_validation.png`.
 
-**Why.** At burst end the dropped events make up a share of the window's events that
-shrinks as the window grows: 25% for 5 minutes, 18% for 10 and 8.5% for 30 (peak relative
-error 0.275, 0.197 and 0.092). The hole scrolls out over the two minutes the burst lasted,
-so the error falls to tau before the last dropped event leaves. In the 30-minute window
-the peak error is only about twice tau, so the crossing happens almost a full slide early.
-In the 5-minute window the error is still three times tau one slide before the hole is
-gone, so it crosses in the last slide. Reproduce with
-`python src/analysis/window_shortfall.py` (rows in `results/window_shortfall.csv`; five
-seeds, `random` shedding, `resume` recovery).
+| shedding     | dataset   | T_acc (s)   | T_perf (s)   | ratio        | peak error    | dropped   |
+|:-------------|:----------|:------------|:-------------|:-------------|:--------------|:----------|
+| backpressure | NYC       | 120 ± 0     | 127.4 ± 0.5  | 0.94 ± 0.00  | 0.205 ± 0.009 | 0 ± 0     |
+| backpressure | Bengaluru | 120 ± 0     | 145.0 ± 0.0  | 0.83 ± 0.00  | 0.221 ± 0.000 | 0 ± 0     |
+| random       | NYC       | 600 ± 0     | 26.2 ± 15.8  | 18.94 ± 4.02 | 0.197 ± 0.011 | 187 ± 18  |
+| random       | Bengaluru | 600 ± 0     | 31.8 ± 2.4   | 18.95 ± 1.42 | 0.223 ± 0.004 | 238 ± 9   |
+| reweight     | NYC       | 588 ± 27    | 26.2 ± 15.8  | 18.52 ± 4.35 | 0.084 ± 0.015 | 187 ± 18  |
+| reweight     | Bengaluru | 444 ± 250   | 31.8 ± 2.4   | 13.87 ± 8.01 | 0.060 ± 0.009 | 238 ± 9   |
+| ratelimit    | NYC       | 600 ± 0     | 31.0 ± 0.0   | 19.35 ± 0.00 | 0.194 ± 0.015 | 187 ± 1   |
+| ratelimit    | Bengaluru | 600 ± 0     | 31.0 ± 0.0   | 19.35 ± 0.00 | 0.220 ± 0.000 | 238 ± 0   |
+| value        | NYC       | 600 ± 0     | 31.0 ± 0.0   | 19.35 ± 0.00 | 0.193 ± 0.007 | 187 ± 1   |
+| value        | Bengaluru | 600 ± 0     | 31.0 ± 0.0   | 19.35 ± 0.00 | 0.220 ± 0.000 | 238 ± 0   |
 
-| window | slide | T_acc per seed (s) | mean shortfall from W (s) | error one slide before the hole is gone (tau = 0.05) |
-|---|---|---|---|---|
-| 5 min | 60 s | 300, 300, 300, 300, 300 | 0 | 0.168 |
-| 5 min | 15 s | 300, 300, 285, 300, 300 | 3 | 0.059 |
-| 10 min | 60 s | 600, 600, 600, 600, 600 | 0 | 0.115 |
-| 10 min | 15 s | 585, 585, 585, 585, 570 | 18 | 0.033 |
-| 30 min | 60 s | 1800, 1740, 1740, 1740, 1740 | 48 | 0.042 |
-| 30 min | 15 s | 1755, 1740, 1740, 1740, 1725 | 60 | 0.011 |
+The two datasets give the same picture: for `random`, `ratelimit` and `value` T_acc is 600 s on
+both and the ratio is about 19, and backpressure is the only strategy with a ratio below 1
+(0.94 on NYC, 0.83 on Bengaluru). `reweight` is the exception: on Bengaluru its T_acc is
+444 ± 250 s, unstable across seeds, because its residual error sits close to tau. The
+generalisation holds with the caveats that the Bengaluru stream is synthesised from daily
+aggregates and was run in one configuration only (`docs/limitations.md`).
 
-**Reading the table.** Two effects combine. The shortfall grows with the window length
-(3, 18 and 60 s at a 15-second slide) as the hole becomes a smaller share of the window.
-The one-minute slide then rounds it to a multiple of 60 s, which hides it for the 5- and
-10-minute windows, where the error one slide early is still above tau, and shows it for
-the 30-minute window, where the error one slide early is already below tau on four of
-five seeds. The 1752 s in the headline table is therefore four runs at 1740 s and one at
-1800 s. The statement for the report is that T_acc tracks the window length to within
-one slide, and that the finer the slide and the longer the window, the more the exact
-crossing precedes W.
+## Simulated against measured: drop counts (T6)
 
-## Provisioning dependency of repair versus rebuild
+Phase II ran the same experiment through a real Kafka + Flink pipeline, with shedding inside a
+Flink operator. Table T6 (`results/T6_sim_vs_flink_drops.csv`) compares the number of events
+dropped. The cluster column is one run per strategy (seed 42); "operator logic offline" runs the
+same operator class on the same stream outside the cluster for five seeds
+(`results/estimator_diagnostic.json`). **This table covers drop counts only. The measured
+T_acc and T_perf comparison needs the recovery strategies in the Flink job and was not built.**
 
-The cost advantage of repair over rebuild depends on how heavily the system is overloaded.
-Repair is 3.8 times more cost-efficient than rebuild at capacity 2.16 events/s (the original
-2024-01-01 slice, 13,790 events) and 9.7 times at 2.98 events/s (the 2024-01-15 10:00 slice,
-8,690 events), because repair's cost scales with the number of dropped events while
-rebuild's scales with the number of events in the window: the efficiency ratio is
-(window events / 300 s saved) / (dropped events / 540 s saved), which is 2,077 / 995 x 1.8
-in the first case and 1,041 / 194 x 1.8 in the second (rows in
-`results/old_config_repair_cost.csv` and the `compare_recovery.py` output). A sweep of
-`capacity_mult` on a fixed slice, to map the ratio as a function of provisioning, is future
-work and has not been run.
+| strategy     |   simulator, seed 42 | simulator, 5 seeds   |   Flink cluster, seed 42 | operator logic offline, 5 seeds   |   Flink - simulator (seed 42) | Flink vs simulator mean   |
+|:-------------|---------------------:|:---------------------|-------------------------:|:----------------------------------|------------------------------:|:--------------------------|
+| backpressure |                    0 | 0.0 ± 0.0            |                        0 | 0.0 ± 0.0                         |                            +0 | 0                         |
+| random       |                  194 | 187.0 ± 17.6         |                      159 | 153.0 ± 4.6                       |                           -35 | -15%                      |
+| reweight     |                  194 | 187.0 ± 17.6         |                      159 | 153.0 ± 4.6                       |                           -35 | -15%                      |
+| ratelimit    |                  188 | 186.8 ± 0.8          |                      188 | 186.8 ± 0.8                       |                            +0 | +1%                       |
+| value        |                  188 | 186.8 ± 0.8          |                      189 | 187.6 ± 1.5                       |                            +1 | +1%                       |
+
+The strategies that decide from the token bucket alone, `ratelimit` and `value`, drop the same
+number of events as the simulator to within one. The probabilistic strategies, `random` and
+`reweight` (which share one drop mask in the operator), drop 15% fewer. That gap is not noise
+or tuning: it is the estimator lag analysed below. Ground-truth window counts from the Flink
+job match the simulator's exactly (2,220 cells, no differences), so the two systems count the
+same thing and the difference is in the shedding.
 
 ## Estimator lag: why probabilistic shedding does not transfer from simulation to a streaming operator
 
@@ -212,3 +319,37 @@ streaming system can achieve. The difference between them, which is not closeabl
 tuning, is the result: a strategy that is well defined on a batch of events in a
 simulator is not well defined on a stream, and the cost of that is paid in load admitted
 during the burst.
+
+## Method note: cold-JVM handling for measured latency
+
+Measured latency is the point of the Flink runs, so start-up effects have to be kept out
+of it. The cluster's TaskManagers are restarted before every run, because each job leaks
+direct memory in them and a series of jobs ends in an out-of-memory crash. A freshly
+restarted JVM has not compiled its hot paths yet, so the first job after a restart is
+slower for reasons that have nothing to do with shedding. Two measures are used together:
+
+1. **A throwaway warmup job after every restart.** It runs the same operator chain on a
+   separate topic for 15 event-minutes of the stream (about 15 seconds at 60x), and its
+   output is discarded. This warms the TaskManager JVM.
+2. **The first 10 event-minutes of every run are excluded from latency analysis.** Each
+   job starts a new Python worker process, and a JVM warmup does not warm that. In an
+   early run the first few minutes of event time carried a start-up backlog (about 1.3 s
+   of wall-clock latency draining to about 30 ms), so the pre-burst latency baseline and
+   T_perf use only events and windows from 10 minutes in, which is also where the first
+   full 10-minute window ends.
+
+Every results CSV from a Flink run carries `run_order` and `run_started_utc` columns, and
+`results/flink_run_log.csv` has one row per run, so an order effect can be checked if the
+latency numbers look odd.
+
+## Figures
+
+| file | shows |
+|---|---|
+| `figures/sim_shedding.png` | relative error against time, by shedding strategy (recovery = resume) |
+| `figures/sim_recovery.png` | relative error against time, by recovery strategy (random shedding) |
+| `figures/F3_tacc_vs_window.png` | T_acc against window length with the y = W reference (F3) |
+| `figures/F5_spike_latency_vs_error.png` | spike burst: p95 latency and error on a shared time axis (F5) |
+| `figures/grid_window.png` | the Phase I version of the window-length sweep |
+| `figures/blr_shedding.png` | Bengaluru: error against time by shedding strategy |
+| `figures/blr_synthetic_validation.png` | Bengaluru synthetic stream against the source dataset |
