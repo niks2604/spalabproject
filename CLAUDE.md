@@ -20,12 +20,12 @@ Built and working:
 Common event schema: event_time, key, value, priority, arrival_delay_s
 
 Results (NYC, window=10min, burst=5x step 2min, capacity=3x normal):
-- T_acc = window length exactly (5/10/30 min -> 300/600/1752 s), invariant to burst shape and magnitude
+- T_acc = window length exactly (5/10/30 min -> 300/600/1752 s); with total burst load held equal across shapes (the normalisation in inject_burst), T_acc is invariant to shape and magnitude
 - ratio T_acc/T_perf = 19 to 24 for all shedding strategies
 - backpressure: ratio 0.94 but 5x worse latency
 - reweight: cuts error magnitude 58-75%, never duration
 - repair: T_acc 600 -> 60 s for 464 worker-s; 3.7x more cost-efficient than rebuild
-- spike burst: T_perf 4.2 s (no SLA breach) yet full 600 s accuracy debt
+- spike burst at 4x: 4 of 5 seeds produced NO SLA breach (T_perf 0); the 5th gave 21 s. All 5 carried the full 600 s accuracy debt
 - Bengaluru reproduces T_acc 600, ratio 19
 
 KNOWN LIMITATION, and the reason for Phase II:

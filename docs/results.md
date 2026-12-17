@@ -25,6 +25,58 @@ Every results CSV from a Flink run carries `run_order` and `run_started_utc` col
 `results/flink_run_log.csv` has one row per run, so an order effect can be checked if the
 latency numbers look odd.
 
+## Burst-load normalisation: why T_acc invariance needs it
+
+**Finding.** "T_acc does not depend on the shape of the burst" is only true if every shape
+delivers the same total extra load. `inject_burst` therefore rescales each shape's excess
+profile so that its mean excess is `mult - 1`, the value a step burst has by construction.
+Without that rescaling the shapes carry different amounts of load, and T_acc then measures
+how much load a shape happened to deliver, not what the window does to it.
+
+**What happens without it.** The burst profiles for ramp, spike and sawtooth rise above 1
+only part of the time, so their mean excess is about half a step's. Before the rescaling
+they injected 222 extra events against the step's 444, and the accuracy debt shrank or
+vanished with them. Five seeds (42-46), 5x burst, `random` shedding, 10-minute window,
+`resume` recovery. Each cell lists T_acc in seconds, one value per seed; the last column is
+mean peak relative error. Reproduce with `python src/analysis/normalisation_check.py`
+(raw rows in `results/normalisation_check.csv`).
+
+| shape | extra events | T_acc without rescaling | T_acc with rescaling | peak error without -> with |
+|---|---|---|---|---|
+| step | 444 -> 444 | 600, 600, 600, 600, 600 | 600, 600, 600, 600, 600 | 0.197 -> 0.197 |
+| ramp | 222 -> 444 | 60, 60, 60, 60, 60 | 600, 600, 600, 600, 600 | 0.061 -> 0.227 |
+| spike | 222 -> 444 | 600, 0, 540, 600, 540 | 600, 600, 600, 600, 600 | 0.058 -> 0.226 |
+| sawtooth | 222 -> 444 | 0, 60, 60, 0, 0 | 600, 600, 600, 600, 600 | 0.049 -> 0.215 |
+
+The step row is identical before and after, which is the expected check: its excess is
+already `mult - 1`, so the rescaling factor is 1. For the other three shapes, the
+unscaled versions are not even consistent across seeds (a spike gives 600 on some seeds and
+0 on another), because a half-sized burst sits near the 5% error threshold and tips either
+way. With equal load all four shapes give exactly one window length, 600 s. The invariance
+claim in the report must therefore carry its condition: with total burst load held equal
+across shapes, T_acc is invariant to shape and magnitude.
+
+## Spike bursts: T_perf is measured from the end of the burst
+
+T_perf counts seconds from the end of the burst until p95 latency has stayed under the SLA
+for 30 s. A value of 0 means latency was already under the SLA when the burst ended. It
+does not mean the SLA was met during the burst. For spike bursts the two differ sharply.
+Five seeds, `random` shedding, `resume` recovery (`python src/analysis/spike_check.py`,
+raw rows in `results/spike_burst_latency.csv`; the burst lasts 120 s):
+
+| magnitude | T_perf per seed (s) | peak p95 during burst (s) | seconds over the 2 s SLA during the burst |
+|---|---|---|---|
+| 4x | 0, 21, 0, 0, 0 | 4.14, 7.22, 4.14, 4.09, 3.84 | 56, 90, 71, 80, 40 |
+| 5x | 23, 27, 0, 5, 10 | 7.34, 8.01, 3.65, 4.24, 4.39 | 99, 99, 49, 99, 99 |
+| 6x | 18, 27, 4, 0, 26 | 5.79, 8.68, 3.47, 4.12, 8.30 | 100, 100, 89, 72, 100 |
+| 10x | 36, 23, 0, 30, 22 | 10.21, 3.89, 4.82, 7.01, 4.94 | 105, 107, 90, 108, 106 |
+
+At 4x, four of five seeds have T_perf 0, and every one of them still breached the SLA for
+40 to 90 seconds of the burst. All of these runs carry T_acc = 600 s. The accurate form of
+the monitoring blind spot is therefore that a latency alert on the post-burst state clears
+at the moment the burst ends, while the window stays wrong for a full window length. It is
+not that latency stayed healthy throughout.
+
 ## Estimator lag: why probabilistic shedding does not transfer from simulation to a streaming operator
 
 **Finding.** Two of the five shedding strategies (`random` and `reweight`, which share one
