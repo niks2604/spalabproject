@@ -40,14 +40,34 @@ class EventTime(TimestampAssigner):
         return value["event_time"] - 1
 
 
-def with_event_time(stream):
-    """Parse JSON, attach event time + watermarks, then drop the end-of-stream marker
+def parse(stream):
+    return stream.map(json.loads)
+
+
+def assign_event_time(stream):
+    """Attach event time + watermarks, then drop the end-of-stream marker
     (it exists only to push the watermark past the last real window)."""
     wm = (WatermarkStrategy.for_bounded_out_of_orderness(Duration.of_seconds(OOO_SECONDS))
           .with_timestamp_assigner(EventTime()))
-    return (stream.map(json.loads)
-            .assign_timestamps_and_watermarks(wm)
+    return (stream.assign_timestamps_and_watermarks(wm)
             .filter(lambda e: not e.get("eos")))
+
+
+def with_event_time(stream):
+    return assign_event_time(parse(stream))
+
+
+def fast_bundles_env():
+    """PyFlink batches records for up to 1 s before handing them to Python. At 60x
+    replay that is a minute of artificial latency, so flush every few ms. Batching
+    (instead of one record per bundle) keeps the per-record overhead below the
+    modelled service time, so capacity is set by the operator, not by PyFlink."""
+    from pyflink.common import Configuration
+    from pyflink.datastream import StreamExecutionEnvironment
+    conf = Configuration()
+    conf.set_string("python.fn-execution.bundle.size", "200")
+    conf.set_string("python.fn-execution.bundle.time", "5")
+    return StreamExecutionEnvironment.get_execution_environment(conf)
 
 
 class WindowCount(ProcessWindowFunction):
