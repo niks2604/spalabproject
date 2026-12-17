@@ -1,0 +1,5 @@
+recovery,events,capacity_per_s,T_acc,T_perf,peak_err,dropped,replayed,extra_worker_s,T_acc_saved_s,cost_per_s_saved
+resume,13790,2.16,600.0,191.0,0.436,995,0,0.0,0.0,
+hold,13790,2.16,720.0,55.0,0.444,1032,0,0.0,-120.0,-0.0
+repair,13790,2.16,60.0,191.0,0.436,995,995,460.6,540.0,0.85
+rebuild,13790,2.16,300.0,191.0,0.436,995,2077,961.6,300.0,3.21

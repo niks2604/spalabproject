@@ -14,32 +14,46 @@ mismatches below; it still states the old figures.
 | backpressure: ratio 0.94, 5x worse latency | ratio 0.942; T_perf 127.4 s against about 26 s (4.9x) | matches (the "latency" is T_perf) |
 | reweight cuts error magnitude 58-75%, never duration | peak error 0.084 against 0.197 (57%) on NYC; Bengaluru 0.056 against 0.221 (75%). T_acc 588 mean (one seed 540) | matches; the duration is unchanged on 4 of 5 seeds |
 | repair: T_acc 600 -> 60 s | 60 s on every seed | matches |
-| repair costs 464 worker-s | `compare_recovery.py` gives **65.1** worker-s (194 replayed events / 2.98 per s) | **does not match**. CLAUDE.md corrected to 65.1 |
-| repair 3.7x more cost-efficient than rebuild | cost per second saved: repair 0.12, rebuild 1.16, a ratio of **9.7x** | **does not match**. CLAUDE.md corrected to 9.7x |
+| repair costs 464 worker-s | `compare_recovery.py` gives **65.1** worker-s (194 replayed events / 2.98 per s) | **does not match today's default slice**; reproduces under the original configuration (460.6 worker-s). CLAUDE.md states the current-default figure, 65.1 |
+| repair 3.7x more cost-efficient than rebuild | cost per second saved: repair 0.12, rebuild 1.16, a ratio of **9.7x** | **does not match today's default slice**; reproduces under the original configuration (3.8x). CLAUDE.md states the current-default figure, 9.7x |
 | Bengaluru reproduces T_acc 600, ratio 19 | `random`: T_acc 600, ratio 18.75 (reweight 540 / 16.9; backpressure 120 / 0.83) | matches |
 | spike claim | corrected on request: see `docs/results.md` (spike section) | corrected |
 
-## The recovery figure and the cost numbers
+## The recovery figure and the cost numbers (settled)
 
 The committed `figures/sim_recovery.png` (written 2026-11-23 20:09) peaked at about 44%
-error. Re-running `compare_recovery.py` today gives a peak of about 20%, consistent with
-the `peak_err` of 0.203 the simulator now reports. The old figure, and the 464
-worker-seconds and 3.7x in the old CLAUDE.md, come from a lower-capacity configuration
-that the current code does not reproduce. The project owner's recollection is
-`capacity_mult = 1.5` with `peak_err` 0.438 and about 1,002 drops. **That attribution is
-unconfirmed.** Checked on 2026-12-17 against the current simulator (seed 42, `random`
-shedding, 10-minute window, default 5 s bucket):
+error, and the old CLAUDE.md said 464 worker-seconds and 3.7x. Today's `compare_recovery.py`
+gives a peak of about 20%, 65.1 worker-seconds and 9.7x. **The difference is the
+configuration, not a change in the simulator's logic.** The original run used:
 
-| configuration | peak error | dropped | repair worker-s | rebuild / repair efficiency |
-|---|---|---|---|---|
-| old figures (recollected) | 0.438 | about 1,002 | 464 | 3.7x |
-| `capacity_mult` 1.5 | 0.372 | 518 | 347.7 | 3.6x |
-| `capacity_mult` 3.0 (default, used now) | 0.203 | 194 | 65.1 | 9.7x |
+- `start = None`, which loads from the first event (2024-01-01 00:00): 13,790 events,
+  capacity 2.16/s. Today's default slice (2024-01-15 10:00) has 8,690 events and
+  capacity 2.98/s.
+- `capacity_mult = 1.5` and `bucket_s = 5`.
 
-The efficiency ratio at 1.5 is close to the old one, and nothing else is. A search over
-`capacity_mult` from 1.0 to 2.5 and `bucket_s` from 0 to 5 found no configuration giving
-the old peak error, drop count and worker-seconds together. 464 worker-seconds from about
-1,002 drops would imply a capacity near 2.2 events/s, which is `capacity_mult` of about 2.2,
-not 1.5. So the older figures came from an earlier simulator version or a configuration
-that is not recorded in the repository. The current numbers (65.1 worker-s, 9.7x, from the
-current `compare_recovery.py`, one seed) are the ones the report uses.
+The original run's header read `events=13790  capacity=2.16/s  bucket=5s`. Re-running that
+configuration with the current simulator (`python src/analysis/old_config_check.py`, one
+seed, `random` shedding, 10-minute window; rows in `results/old_config_repair_cost.csv`):
+
+| | old figures | original configuration, rerun now | today's default |
+|---|---|---|---|
+| events / capacity | 13,790 / 2.16 per s | 13,790 / 2.16 per s | 8,690 / 2.98 per s |
+| peak error | 0.438 | 0.436 | 0.203 |
+| dropped | about 1,002 | 995 | 194 |
+| repair worker-s | 464 | 460.6 | 65.1 |
+| rebuild / repair efficiency | 3.7x | 3.8x | 9.7x |
+
+The rerun matches the old figures to within about 1% on peak error, drops and
+worker-seconds, and 3.8x against 3.7x on the ratio. The small residual is consistent with
+minor code differences since the original run; it does not change any conclusion. The
+header, which matches exactly, identifies the configuration.
+
+An earlier version of this note attributed the old figures to `capacity_mult = 1.5` alone
+and said the attribution was unconfirmed. Checked against today's default slice, 1.5 gives
+0.372 / 518 drops / 347.7 worker-s / 3.6x, which does not match. The slice was the missing
+variable.
+
+**Which numbers the report uses.** Repair cost depends strongly on how overloaded the
+system is: at capacity 2.16/s the repair efficiency advantage over rebuild is 3.8x, at
+2.98/s it is 9.7x. CLAUDE.md states the current-default figures (65.1 worker-s, 9.7x). The
+report should either state the configuration beside each figure or report both.
