@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accuracy debt: latency recovers, accuracy does not</title>
+<style>
+:root{--ink:#191919;--ink2:#666;--grid:#e6e6e6;--blue:#257de0;--orange:#f47230;--debt:#d62f3f;--bg:#fff;--panel:#f6f7f9}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+main{max-width:1180px;margin:0 auto;padding:16px 20px 40px}
+h1{font-size:20px;margin:0 0 2px}
+.sub{color:var(--ink2);margin:0 0 12px}
+.banner{font-size:22px;font-weight:650;padding:12px 16px;border-radius:8px;background:#fdecee;border-left:6px solid var(--debt);margin:8px 0 12px}
+.banner b{color:var(--debt)}
+.readouts{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:12px}
+.card{background:var(--panel);border-radius:8px;padding:8px 12px}
+.card .k{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink2)}
+.card .v{font-size:30px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+.card .u{font-size:12px;color:var(--ink2)}
+.card.debt .v{color:var(--debt)}
+.layout{display:grid;grid-template-columns:270px 1fr;gap:18px;align-items:start}
+.controls{background:var(--panel);border-radius:8px;padding:12px 14px;position:sticky;top:8px}
+.controls label{display:block;margin:9px 0 0;font-size:12px;color:var(--ink2)}
+.controls label span{float:right;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.controls input[type=range]{width:100%;margin:2px 0 0}
+.controls select{width:100%;padding:4px;margin-top:2px;font:inherit}
+.presets{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px}
+button{font:inherit;padding:6px 12px;border:1px solid #c9ccd1;background:#fff;border-radius:6px;cursor:pointer}
+button:hover{background:#eef2f8}button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+button.measured.on{background:var(--orange);border-color:var(--orange)}
+.note{min-height:20px;margin:0 0 4px;color:var(--ink2);font-size:13px}
+.chartwrap{position:relative}
+svg{width:100%;height:auto;display:block;background:#fff}
+text{font-family:inherit}
+.tip{position:absolute;pointer-events:none;background:rgba(25,25,25,.92);color:#fff;font-size:12px;padding:6px 8px;border-radius:5px;display:none;white-space:nowrap}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--ink2);margin-top:4px}
+.legend i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:5px}
+.foot{font-size:12px;color:var(--ink2);margin-top:14px}
+@media(max-width:900px){.layout{grid-template-columns:1fr}.readouts{grid-template-columns:repeat(3,1fr)}.controls{position:static}}
+</style></head><body><main>
+<h1>Accuracy debt after load shedding</h1>
+<p class="sub">Move a slider. Latency comes back within seconds of the burst ending; the windowed result stays wrong until the shed events scroll out of the window.</p>
+<div class="banner" id="banner"></div>
+<div class="readouts" id="readouts"></div>
+<div class="layout">
+  <div class="controls" id="controls"></div>
+  <div>
+    <div class="presets" id="presets"></div>
+    <p class="note" id="note"></p>
+    <div class="chartwrap"><svg id="chart" viewBox="0 0 960 560" role="img" aria-label="p95 latency and relative error over time, with the accuracy-debt gap shaded"></svg><div class="tip" id="tip"></div></div>
+    <div class="legend" id="legend"></div>
+    <p class="foot">Simulator: JavaScript port of <code>src/analysis/simulate.py</code> (NYC taxi, 2024-01-15 10:00 slice, 2 h; same parameter names; checked against the Python for T_acc, T_perf and drop counts by <code>tests/test_js_parity.py</code>). Latency is the simulator's backlog model (delay = backlog / capacity), which assumes zero idle latency, so its T_perf is a lower bound and the ratio an upper bound; the measured 1x runs gave a smaller ratio (see docs/results.md).</p>
+  </div>
+</div>
+</main>
+<script id="data">/*DATA*/</script>
+<script id="sim-core">/*SIMCORE*/</script>
+<script id="ui">/*UI*/</script>
+</body></html>

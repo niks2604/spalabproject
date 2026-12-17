@@ -133,6 +133,34 @@ python src/flink/estimator_diagnostic.py        # offline operator logic vs the 
 test job, replays the events, cancels the job and collects the CSVs. Each run takes about
 three and a half minutes. Run order is recorded in `results/flink_run_log.csv`.
 
+## Interactive demo
+
+`demo/accuracy_debt_demo.html` is one self-contained file (no build, no network, no CDN, no `fetch()`): open it
+in a browser, from `file://` if you like. Nine controls, two stacked charts on one time axis (p95 latency against
+the SLA, relative error against tau), the accuracy-debt gap shaded across both, and readouts for T_perf, T_acc,
+ratio, peak error, events dropped and repair cost. Presets: "The spike blind spot", "Repair vs rebuild",
+"Window length law"; "Replay our measured run" overlays `results/flink_error_random.csv` (inlined). Deep links for a
+live review: `#preset=spike`, `#preset=repair`, `#preset=window`, `#measured`.
+
+The simulation is a JavaScript port of `src/analysis/simulate.py` + `metrics.py` with the same parameter names,
+on the same 2-hour NYC slice (inlined). It also ports numpy's `default_rng` (SeedSequence, PCG64, `choice`,
+`integers`), pandas' legacy MT19937 `sample`, and numpy's unstable `argsort` and pandas' `value_counts` tie order, so the
+same seed gives the same events. Its latency is the simulator's backlog model, so its T_perf is a lower bound and
+its ratio an upper bound (see `docs/results.md`, T6S).
+
+```
+python demo/make_demo.py                  # assemble the HTML from demo/src/ (authoring only; the HTML needs no build)
+python -m pytest tests/test_js_parity.py  # needs node; or: python tests/test_js_parity.py
+```
+
+`tests/test_js_parity.py` extracts the script blocks from the built HTML, runs them in node, and asserts that
+T_acc, T_perf and the dropped-event count are **identical** to `simulate.run()` on six configurations (every shedding
+and recovery strategy and burst shape, different windows, headroom, tau, SLA and seeds), plus peak error to 1e-9,
+the numpy-generator building blocks, that the inlined data is the grid slice, and that the HTML is not stale
+relative to `demo/src/`. Never loosen it; if it fails, fix the JS. While building it, the test found three real
+port bugs (replay time earlier than event time, numpy's 32-bit buffer after Lemire rejection, and
+`SMALL_QUICKSORT = 15`), all fixed in the JS.
+
 ## Status
 
 - **Phase I (simulator): complete.** See `docs/results.md` and `docs/phase1_reproduction.md`
