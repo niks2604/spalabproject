@@ -40,7 +40,11 @@ def reset_topic(admin, topic):
             if topic not in admin.list_topics(timeout=10).topics:
                 break
             time.sleep(0.2)
-    for f in admin.create_topics([NewTopic(topic, num_partitions=1, replication_factor=1)]).values():
+    # Flink's sink stamps records with EVENT time (2024). Under CreateTime + 7-day retention
+    # Kafka rolls a segment per append and deletes it as expired, silently losing output.
+    # Broker-assigned timestamps and no time-based retention keep everything.
+    cfg = {"message.timestamp.type": "LogAppendTime", "retention.ms": "-1"}
+    for f in admin.create_topics([NewTopic(topic, num_partitions=1, replication_factor=1, config=cfg)]).values():
         f.result()
     time.sleep(1)
 
@@ -57,6 +61,8 @@ def topic_size(bootstrap, topic):
 
 def produce(args, cfg):
     ev, t0, b0, b1 = build_stream(cfg)
+    if args.warmup:                       # short throwaway replay to warm up the TaskManagers
+        ev = ev[ev.event_time < t0 + pd.Timedelta(minutes=15)].reset_index(drop=True)
     admin = AdminClient({"bootstrap.servers": args.bootstrap})
     if args.reset:
         reset_topic(admin, args.topic)
@@ -84,6 +90,10 @@ def produce(args, cfg):
         p.produce(args.topic, key=str(key), value=json.dumps(msg))
         if i % 500 == 0:
             p.poll(0)
+    if args.warmup:
+        p.flush()
+        print("warmup replay done")
+        return
     # End-of-stream marker: its event time is 2 min past the slice, so the watermark
     # passes the last real window and Flink emits it. Jobs drop it after watermarking.
     t_end = t0 + pd.Timedelta(hours=cfg["hours"]) + pd.Timedelta(minutes=2)
@@ -145,6 +155,7 @@ if __name__ == "__main__":
     ap.add_argument("--accel", type=float, default=60.0, help="replay speed-up vs event time")
     ap.add_argument("--reset", action="store_true", help="delete and recreate the topic")
     ap.add_argument("--verify", action="store_true", help="consume back and compare with inject_burst")
+    ap.add_argument("--warmup", action="store_true", help="replay only 15 event-minutes; no EOS, no meta")
     ap.add_argument("--shape", default=CFG["burst_shape"])
     ap.add_argument("--mult", type=float, default=CFG["burst_mult"])
     ap.add_argument("--seed", type=int, default=CFG["seed"])

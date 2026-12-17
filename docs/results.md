@@ -3,6 +3,28 @@
 *(Tables T1–T6 and figures F1–F7 are added by `src/analysis/final_results.py`; this file
 currently holds the findings written so far.)*
 
+## Method note: cold-JVM handling for measured latency
+
+Measured latency is the point of the Flink runs, so start-up effects have to be kept out
+of it. The cluster's TaskManagers are restarted before every run, because each job leaks
+direct memory in them and a series of jobs ends in an out-of-memory crash. A freshly
+restarted JVM has not compiled its hot paths yet, so the first job after a restart is
+slower for reasons that have nothing to do with shedding. Two measures are used together:
+
+1. **A throwaway warmup job after every restart.** It runs the same operator chain on a
+   separate topic for 15 event-minutes of the stream (about 15 seconds at 60x), and its
+   output is discarded. This warms the TaskManager JVM.
+2. **The first 10 event-minutes of every run are excluded from latency analysis.** Each
+   job starts a new Python worker process, and a JVM warmup does not warm that. In an
+   early run the first few minutes of event time carried a start-up backlog (about 1.3 s
+   of wall-clock latency draining to about 30 ms), so the pre-burst latency baseline and
+   T_perf use only events and windows from 10 minutes in, which is also where the first
+   full 10-minute window ends.
+
+Every results CSV from a Flink run carries `run_order` and `run_started_utc` columns, and
+`results/flink_run_log.csv` has one row per run, so an order effect can be checked if the
+latency numbers look odd.
+
 ## Estimator lag: why probabilistic shedding does not transfer from simulation to a streaming operator
 
 **Finding.** Two of the five shedding strategies (`random` and `reweight`, which share one

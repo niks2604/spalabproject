@@ -1,0 +1,8 @@
+run_order,run_started_utc,strategy,recovery,accel,job_id,warmup_job,taskmanagers_restarted,events,dropped,note
+1,2026-12-17T08:02:37,backpressure,resume,60.0,4ce178c26197299c1c24bf15f55c642c,True,True,8690,0,DISCARDED: first ~59 windows lost (Kafka retention deleted event-time-stamped output records; see docs)
+2,2026-12-17T08:06:15,backpressure,resume,60.0,90059d7b83f7c02745df308f820acbff,True,True,8690,0,
+3,2026-12-17T08:09:39,random,resume,60.0,e0b9e4570e795d4609628b77f05bbd32,True,True,8690,159,
+4,2026-12-17T08:12:56,reweight,resume,60.0,4d004dbf2a7124672e62ed3c13c79632,True,True,8690,159,DISCARDED: first 50 windows lost (same retention cause); re-run below
+5,2026-12-17T08:16:13,ratelimit,resume,60.0,bd4e38b4c5211d1b40247863f46ee750,True,True,8690,188,
+6,2026-12-17T08:19:28,value,resume,60.0,ef7f36a99559a7ef40719390d9b07b7e,True,True,8690,189,
+7,2026-12-17T08:23:58,reweight,resume,60.0,f8b1c916eeede883430f455db3d5764a,True,True,8690,159,

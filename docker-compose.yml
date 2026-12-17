@@ -42,3 +42,5 @@ services:
       FLINK_PROPERTIES: |
         jobmanager.rpc.address: jobmanager
         taskmanager.numberOfTaskSlots: 2
+        taskmanager.memory.process.size: 2g
+        taskmanager.memory.task.off-heap.size: 384m
