@@ -1,0 +1,6 @@
+strategy,"simulator, seed 42","simulator, 5 seeds","Flink cluster, seed 42","operator logic offline, 5 seeds",Flink - simulator (seed 42),Flink vs simulator mean
+backpressure,0,0.0 ± 0.0,0,0.0 ± 0.0,+0,0
+random,194,187.0 ± 17.6,159,153.0 ± 4.6,-35,-15%
+reweight,194,187.0 ± 17.6,159,153.0 ± 4.6,-35,-15%
+ratelimit,188,186.8 ± 0.8,188,186.8 ± 0.8,+0,+1%
+value,188,186.8 ± 0.8,189,187.6 ± 1.5,+1,+1%

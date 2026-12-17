@@ -60,6 +60,125 @@ def t1():
     print(t.to_string(index=False))
 
 
+def slice_capacity(cfg=None):
+    """capacity_mult x pre-burst arrival rate for the default slice, as simulate.run() computes it."""
+    from simulate import CFG, load_slice
+    cfg = cfg or CFG
+    ev, t0, _ = load_slice(cfg["dataset"], cfg["hours"], cfg["start"])
+    b0 = t0 + pd.Timedelta(minutes=cfg["burst_at_min"])
+    return cfg["capacity_mult"] * len(ev[ev.event_time < b0]) / (b0 - t0).total_seconds()
+
+
+def t2():
+    """T2: recovery cost. Worker-seconds = replayed events / capacity; repair replays the
+    dropped events, rebuild replays the whole window. Cost per second saved = worker-s / T_acc saved."""
+    print("T2  recovery cost (random shedding; results/grid_A.csv and results/old_config_repair_cost.csv)")
+    if not need(f"{RES}/grid_A.csv", "data/processed/nyc_events.parquet"):
+        return
+    a = pd.read_csv(f"{RES}/grid_A.csv"); a = a[a.shedding == "random"]
+    cap = slice_capacity()
+    rows, per_seed = [], []
+    for sd, g in a.groupby("seed"):
+        g = g.set_index("recovery")
+        base = g.loc["resume", "T_acc"]
+        rec = {}
+        for r in REC:
+            replayed = {"repair": g.loc["repair", "dropped"], "rebuild": g.loc["rebuild", "window_events"]}.get(r, 0)
+            saved = base - g.loc[r, "T_acc"]
+            ws = replayed / cap
+            rec[r] = dict(seed=sd, recovery=r, T_acc=g.loc[r, "T_acc"], saved=saved, replayed=replayed, worker_s=ws,
+                          cost=(ws / saved if saved > 0 and ws > 0 else np.nan))
+        per_seed += list(rec.values())
+        per_seed.append(dict(seed=sd, recovery="rebuild/repair efficiency", cost=rec["rebuild"]["cost"] / rec["repair"]["cost"]))
+    d = pd.DataFrame(per_seed)
+    for r in REC + ["rebuild/repair efficiency"]:
+        g = d[d.recovery == r]
+        rows.append({"configuration": f"capacity {cap:.2f}/s, slice 2024-01-15 10:00 (5 seeds)", "recovery": r,
+                     "T_acc (s)": pm(g.T_acc, 0) if r in REC else "", "T_acc saved (s)": pm(g.saved, 0) if r in REC else "",
+                     "replayed events": pm(g.replayed, 0) if r in REC else "",
+                     "worker-s": pm(g.worker_s, 1) if r in REC else "",
+                     "cost per s saved": pm(g.cost, 2) if r in REC else pm(g.cost, 1) + "x"})
+    if os.path.exists(f"{RES}/old_config_repair_cost.csv"):
+        o = pd.read_csv(f"{RES}/old_config_repair_cost.csv").set_index("recovery")
+        for r in REC:
+            rows.append({"configuration": f"capacity {o.capacity_per_s.iloc[0]:.2f}/s, slice 2024-01-01 (seed 42)", "recovery": r,
+                         "T_acc (s)": f"{o.loc[r, 'T_acc']:.0f}", "T_acc saved (s)": f"{o.loc[r, 'T_acc_saved_s']:.0f}",
+                         "replayed events": f"{o.loc[r, 'replayed']:.0f}", "worker-s": f"{o.loc[r, 'extra_worker_s']:.1f}",
+                         "cost per s saved": "" if np.isnan(o.loc[r, "cost_per_s_saved"]) else f"{o.loc[r, 'cost_per_s_saved']:.2f}"})
+        rows.append({"configuration": f"capacity {o.capacity_per_s.iloc[0]:.2f}/s, slice 2024-01-01 (seed 42)",
+                     "recovery": "rebuild/repair efficiency", "cost per s saved":
+                     f"{o.loc['rebuild', 'cost_per_s_saved'] / o.loc['repair', 'cost_per_s_saved']:.1f}x"})
+    t = pd.DataFrame(rows).fillna("")
+    t.to_csv(f"{RES}/T2_recovery_cost.csv", index=False)
+    with open(f"{RES}/T2_recovery_cost.md", "w") as f:
+        f.write(t.to_markdown(index=False))
+    print(t.to_string(index=False))
+
+
+def t5():
+    """T5: NYC against Bengaluru, same simulator, `resume` recovery, mean +/- std over the 5 seeds.
+    NYC rows come from results/grid_A.csv; the Bengaluru rows are run here with run_blr.BLR
+    (the grid scripts have no Bengaluru sweep) and saved to results/T5_blr_runs.csv."""
+    print("T5  NYC vs Bengaluru (resume recovery)")
+    if not need(f"{RES}/grid_A.csv", "data/processed/blr_events.parquet"):
+        return
+    from simulate import run
+    from run_blr import BLR
+    import grid
+    path = f"{RES}/T5_blr_runs.csv"
+    runs = []
+    for sh in SHED:
+        for sd in grid.SEEDS:
+            r = run({**BLR, "shedding": sh, "recovery": "resume", "seed": sd})
+            runs.append(dict(shedding=sh, seed=sd, T_acc=r["T_acc"], T_perf=r["T_perf"], ratio=r["ratio"],
+                             peak_err=r["peak_err"], area=r["area"], dropped=r["dropped"], events=r["n"], cap_s=r["cap_s"]))
+    b = pd.DataFrame(runs); b.to_csv(path, index=False)
+    a = pd.read_csv(f"{RES}/grid_A.csv"); a = a[a.recovery == "resume"]
+    rows = []
+    for sh in SHED:
+        for name, g in (("NYC", a[a.shedding == sh]), ("Bengaluru", b[b.shedding == sh])):
+            rows.append({"shedding": sh, "dataset": name, "T_acc (s)": pm(g.T_acc, 0), "T_perf (s)": pm(g.T_perf, 1),
+                         "ratio": pm(g.ratio, 2), "peak error": pm(g.peak_err, 3), "dropped": pm(g.dropped, 0)})
+    t = pd.DataFrame(rows)
+    t.to_csv(f"{RES}/T5_nyc_vs_blr.csv", index=False)
+    with open(f"{RES}/T5_nyc_vs_blr.md", "w") as f:
+        f.write(t.to_markdown(index=False))
+    print(t.to_string(index=False))
+    print(f"  Bengaluru: {int(b.events.iloc[0])} events, capacity {b.cap_s.iloc[0]:.2f}/s; "
+          f"NYC: 8,690 events, capacity {slice_capacity():.2f}/s")
+
+
+def t6():
+    """T6: simulated against measured DROP COUNTS (Phase II, A3). The measured T_acc / T_perf
+    comparison (A5) is not built; this table covers what A3 measured on the real cluster."""
+    print("T6  simulated vs measured drop counts (A3)")
+    flink = {s: f"{RES}/flink_events_{s}.csv" for s in SHED}
+    if not need(f"{RES}/grid_A.csv", f"{RES}/estimator_diagnostic.json", *flink.values()):
+        return
+    import json
+    a = pd.read_csv(f"{RES}/grid_A.csv"); a = a[a.recovery == "resume"]
+    diag = json.load(open(f"{RES}/estimator_diagnostic.json"))
+    off = {"backpressure": [0] * 5, "random": diag["op_random"], "reweight": diag["op_random"],
+           "ratelimit": diag["op_ratelimit"], "value": diag["op_value"]}
+    rows = []
+    for sh in SHED:
+        sim = a[a.shedding == sh].sort_values("seed").dropped
+        e = pd.read_csv(flink[sh])
+        fl = int((e.admitted == 0).sum())
+        s42 = int(a[(a.shedding == sh) & (a.seed == 42)].dropped.iloc[0])
+        rows.append({"strategy": sh, "simulator, seed 42": s42, "simulator, 5 seeds": pm(sim, 1),
+                     "Flink cluster, seed 42": fl, "operator logic offline, 5 seeds": pm(off[sh], 1),
+                     "Flink - simulator (seed 42)": f"{fl - s42:+d}",
+                     "Flink vs simulator mean": f"{100 * (fl - sim.mean()) / sim.mean():+.0f}%" if sim.mean() else "0"})
+    t = pd.DataFrame(rows)
+    t.to_csv(f"{RES}/T6_sim_vs_flink_drops.csv", index=False)
+    with open(f"{RES}/T6_sim_vs_flink_drops.md", "w") as f:
+        f.write(t.to_markdown(index=False))
+    print(t.to_string(index=False))
+    print("  note: random and reweight share one drop mask in the operator (same seeded RNG, same keep probability);")
+    print("  their gap to the simulator is the estimator-lag effect, see docs/results.md. Measured T_acc/T_perf (A5): not built.")
+
+
 def f3():
     """F3: T_acc against window length, y = W reference line, error bars = std over seeds."""
     print("F3  T_acc vs window length (results/grid_C.csv)")
@@ -167,7 +286,7 @@ def f5():
     print("  saved figures/F5_spike_latency_vs_error.png")
 
 
-SECTIONS = {"T1": t1, "F3": f3, "F5": f5}
+SECTIONS = {"T1": t1, "T2": t2, "T5": t5, "T6": t6, "F3": f3, "F5": f5}
 
 if __name__ == "__main__":
     for name in (sys.argv[1:] or list(SECTIONS)):

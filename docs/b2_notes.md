@@ -39,3 +39,23 @@
   all well under the SLA. Not investigated.
 - The error peak in this run is about 14%, below the 20% peak of the default 5x step
   burst, because a 4x spike has a lower peak load; consistent with `peak_err` in grid_B.
+
+## T2
+- The 5-seed mean efficiency ratio at capacity 2.98/s is 10.1 ± 1.0x; the 9.7x in CLAUDE.md is
+  seed 42 alone. Both are consistent (the ratio varies with the number of drops per seed).
+- In the original-configuration block (capacity 2.16/s, 2024-01-01) `hold` is *worse* than
+  `resume` (T_acc 720 s against 600 s), the only configuration where it is. Not investigated.
+
+## T5
+- Bengaluru results are almost seed-independent for the deterministic strategies (std 0.000 on
+  peak error for ratelimit, value and backpressure; dropped 238 ± 0). Not investigated; it may
+  reflect the synthetic stream being much smoother across the seed-dependent burst injection.
+- `reweight` on Bengaluru is unstable: T_acc 444 ± 250 s (some seeds recover in 120 s, others
+  take 600 s) against 588 ± 27 on NYC. Its small residual error sits close to tau, so which side
+  of tau it lands on varies by seed.
+- Bengaluru has 7,763 events and capacity 3.17/s; NYC has 8,690 and 2.98/s. The two are not
+  matched in size, only in configuration (window, burst, capacity multiple).
+
+## T6
+- Covers drop counts only. Measured T_acc and T_perf from the Flink runs are not compared
+  with the simulator (that is A5, which needs A4's recovery strategies and has not been built).
