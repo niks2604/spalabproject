@@ -16,7 +16,7 @@ Table T1 (`results/T1_shedding_x_recovery.csv`) crosses the five shedding strate
 four recovery strategies. Figures: `figures/sim_shedding.png` (error against time by shedding
 strategy) and `figures/sim_recovery.png` (by recovery strategy).
 
-| shedding     | recovery   |   seeds | T_acc (s)   | T_perf (s)   | ratio        | peak error    | area (err·s)   |
+| shedding     | recovery   |   seeds | T_acc (s)   | T_perf (s, simulated) | ratio (simulated, upper bound) | peak error    | area (err·s)   |
 |:-------------|:-----------|--------:|:------------|:-------------|:-------------|:--------------|:---------------|
 | backpressure | resume     |       5 | 120 ± 0     | 127.4 ± 0.5  | 0.94 ± 0.00  | 0.205 ± 0.009 | 31.7 ± 1.0     |
 | backpressure | hold       |       5 | 120 ± 0     | 127.4 ± 0.5  | 0.94 ± 0.00  | 0.205 ± 0.009 | 31.7 ± 1.0     |
@@ -40,7 +40,15 @@ strategy) and `figures/sim_recovery.png` (by recovery strategy).
 | value        | rebuild    |       5 | 300 ± 0     | 31.0 ± 0.0   | 9.68 ± 0.00  | 0.193 ± 0.007 | 67.9 ± 1.6     |
 
 Without recovery, every strategy that sheds events carries the full accuracy debt: T_acc is
-600 s, one window length, while T_perf is 26 to 31 s, so the ratio is about 19. Choosing which
+600 s, one window length, while the simulated T_perf is 26 to 31 s, so the simulated ratio is
+about 19. **That 19 is an upper bound, not the ratio.** The backlog model behind T_perf assumes
+zero idle latency, whereas the real pipeline idles at 1.4 to 1.7 s against the 2 s SLA, and its
+effective service rate is below nominal capacity; measured at 1x, T_perf is about twice the
+simulated value and the ratio roughly half (4.3 and 5.6 against 10.3 and 10.0 simulated on the
+same short configuration; see the T6S section). The simulated figures in this table are correct
+for what the simulator models and are unchanged; the 1x measurement is the honest figure for the
+ratio, with the caveats given there (20-minute slice, 5-minute window, one run per strategy, not
+run on the main configuration). Choosing which
 events to drop changes how wrong the result is, not for how long: `reweight` cuts the peak
 relative error from about 0.2 to 0.084 by scaling surviving events up, but its T_acc stays at
 588 ± 27 s. Backpressure is the control: it sheds nothing, so its error comes only from delay,
@@ -210,7 +218,7 @@ synthetic-stream validation is `figures/blr_synthetic_validation.png`.
 | value        | Bengaluru | 600 ± 0     | 31.0 ± 0.0   | 19.35 ± 0.00 | 0.220 ± 0.000 | 238 ± 0   |
 
 The two datasets give the same picture: for `random`, `ratelimit` and `value` T_acc is 600 s on
-both and the ratio is about 19, and backpressure is the only strategy with a ratio below 1
+both and the simulated ratio is about 19 (an upper bound; see above), and backpressure is the only strategy with a ratio below 1
 (0.94 on NYC, 0.83 on Bengaluru). `reweight` is the exception: on Bengaluru its T_acc is
 444 ± 250 s, unstable across seeds, because its residual error sits close to tau. The
 generalisation holds with the caveats that the Bengaluru stream is synthesised from daily
