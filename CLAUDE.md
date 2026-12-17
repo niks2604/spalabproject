@@ -24,7 +24,7 @@ Results (NYC, window=10min, burst=5x step 2min, capacity=3x normal):
 - ratio T_acc/T_perf approximately 19 (5-seed means 18.5-19.4) for every shedding strategy except backpressure (below)
 - backpressure: ratio 0.94 but 5x worse latency
 - reweight: cuts error magnitude 58-75%, never duration
-- repair: T_acc 600 -> 60 s for 65.1 worker-s; 9.7x more cost-efficient than rebuild (seed 42, random shedding, current compare_recovery.py)
+- repair: T_acc 600 -> 60 s for 65.1 worker-s; 9.7x more cost-efficient than rebuild (capacity 2.98/s, slice start 2024-01-15 10:00, seed 42, random shedding; at the original capacity 2.16/s on the 2024-01-01 slice it is 460.6 worker-s and 3.8x, see docs/phase1_reproduction.md)
 - spike burst at 4x: T_perf 0 on 4 of 5 seeds (the 5th gave 21 s), meaning latency was back under the SLA by burst end, though p95 exceeded the SLA during the burst on all 5 seeds (peak 3.8-7.2 s). All 5 carried the full 600 s accuracy debt
 - Bengaluru reproduces T_acc 600, ratio 19
 

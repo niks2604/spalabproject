@@ -120,6 +120,19 @@ five seeds. The 1752 s in the headline table is therefore four runs at 1740 s an
 one slide, and that the finer the slide and the longer the window, the more the exact
 crossing precedes W.
 
+## Provisioning dependency of repair versus rebuild
+
+The cost advantage of repair over rebuild depends on how heavily the system is overloaded.
+Repair is 3.8 times more cost-efficient than rebuild at capacity 2.16 events/s (the original
+2024-01-01 slice, 13,790 events) and 9.7 times at 2.98 events/s (the 2024-01-15 10:00 slice,
+8,690 events), because repair's cost scales with the number of dropped events while
+rebuild's scales with the number of events in the window: the efficiency ratio is
+(window events / 300 s saved) / (dropped events / 540 s saved), which is 2,077 / 995 x 1.8
+in the first case and 1,041 / 194 x 1.8 in the second (rows in
+`results/old_config_repair_cost.csv` and the `compare_recovery.py` output). A sweep of
+`capacity_mult` on a fixed slice, to map the ratio as a function of provisioning, is future
+work and has not been run.
+
 ## Estimator lag: why probabilistic shedding does not transfer from simulation to a streaming operator
 
 **Finding.** Two of the five shedding strategies (`random` and `reweight`, which share one
