@@ -20,12 +20,12 @@ Built and working:
 Common event schema: event_time, key, value, priority, arrival_delay_s
 
 Results (NYC, window=10min, burst=5x step 2min, capacity=3x normal):
-- T_acc = window length exactly (5/10/30 min -> 300/600/1752 s); with total burst load held equal across shapes (the normalisation in inject_burst), T_acc is invariant to shape and magnitude
-- ratio T_acc/T_perf = 19 to 24 for all shedding strategies
+- T_acc tracks the window length (5/10/30 min -> 300/600/1752 s). The 30-minute shortfall (1752 vs 1800) is because T_acc is when error falls below tau, not when the last dropped event leaves the window: in a longer window the missing events are a smaller fraction of the total, so error dips under 5% up to one slide before the hole has fully scrolled out (docs/results.md). With total burst load held equal across shapes (the normalisation in inject_burst), T_acc is invariant to shape and magnitude
+- ratio T_acc/T_perf approximately 19 (5-seed means 18.5-19.4) for every shedding strategy except backpressure (below)
 - backpressure: ratio 0.94 but 5x worse latency
 - reweight: cuts error magnitude 58-75%, never duration
-- repair: T_acc 600 -> 60 s for 464 worker-s; 3.7x more cost-efficient than rebuild
-- spike burst at 4x: 4 of 5 seeds produced NO SLA breach (T_perf 0); the 5th gave 21 s. All 5 carried the full 600 s accuracy debt
+- repair: T_acc 600 -> 60 s for 65.1 worker-s; 9.7x more cost-efficient than rebuild (seed 42, random shedding, current compare_recovery.py)
+- spike burst at 4x: T_perf 0 on 4 of 5 seeds (the 5th gave 21 s), meaning latency was back under the SLA by burst end, though p95 exceeded the SLA during the burst on all 5 seeds (peak 3.8-7.2 s). All 5 carried the full 600 s accuracy debt
 - Bengaluru reproduces T_acc 600, ratio 19
 
 KNOWN LIMITATION, and the reason for Phase II:

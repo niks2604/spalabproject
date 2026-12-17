@@ -77,6 +77,49 @@ the monitoring blind spot is therefore that a latency alert on the post-burst st
 at the moment the burst ends, while the window stays wrong for a full window length. It is
 not that latency stayed healthy throughout.
 
+**How the headline figure (F5) is drawn.** The message is that the alert clears 600 s
+before the problem does, not that the burst went unseen. The figure plots p95 latency and
+relative error against time after the burst on twin axes, with the SLA (2 s) and the
+accuracy threshold tau (5%) each marked as a horizontal line, and marks the moment each
+quantity crosses back under its line: latency at or before the burst's end, error a full
+window length later. The latency excursion during the burst stays visible in the plot.
+
+## T_acc tracks the window length, and falls slightly short in long windows
+
+**Finding.** T_acc follows the window length W: 300, 600 and about 1752 s for 5-, 10- and
+30-minute windows. It is not exactly W. T_acc is the time at which the error first falls
+under tau, not the time at which the last dropped event leaves the window. How far T_acc
+falls short of W depends on how large the hole is relative to the window.
+
+**Why.** At burst end the dropped events make up a share of the window's events that
+shrinks as the window grows: 25% for 5 minutes, 18% for 10 and 8.5% for 30 (peak relative
+error 0.275, 0.197 and 0.092). The hole scrolls out over the two minutes the burst lasted,
+so the error falls to tau before the last dropped event leaves. In the 30-minute window
+the peak error is only about twice tau, so the crossing happens almost a full slide early.
+In the 5-minute window the error is still three times tau one slide before the hole is
+gone, so it crosses in the last slide. Reproduce with
+`python src/analysis/window_shortfall.py` (rows in `results/window_shortfall.csv`; five
+seeds, `random` shedding, `resume` recovery).
+
+| window | slide | T_acc per seed (s) | mean shortfall from W (s) | error one slide before the hole is gone (tau = 0.05) |
+|---|---|---|---|---|
+| 5 min | 60 s | 300, 300, 300, 300, 300 | 0 | 0.168 |
+| 5 min | 15 s | 300, 300, 285, 300, 300 | 3 | 0.059 |
+| 10 min | 60 s | 600, 600, 600, 600, 600 | 0 | 0.115 |
+| 10 min | 15 s | 585, 585, 585, 585, 570 | 18 | 0.033 |
+| 30 min | 60 s | 1800, 1740, 1740, 1740, 1740 | 48 | 0.042 |
+| 30 min | 15 s | 1755, 1740, 1740, 1740, 1725 | 60 | 0.011 |
+
+**Reading the table.** Two effects combine. The shortfall grows with the window length
+(3, 18 and 60 s at a 15-second slide) as the hole becomes a smaller share of the window.
+The one-minute slide then rounds it to a multiple of 60 s, which hides it for the 5- and
+10-minute windows, where the error one slide early is still above tau, and shows it for
+the 30-minute window, where the error one slide early is already below tau on four of
+five seeds. The 1752 s in the headline table is therefore four runs at 1740 s and one at
+1800 s. The statement for the report is that T_acc tracks the window length to within
+one slide, and that the finer the slide and the longer the window, the more the exact
+crossing precedes W.
+
 ## Estimator lag: why probabilistic shedding does not transfer from simulation to a streaming operator
 
 **Finding.** Two of the five shedding strategies (`random` and `reweight`, which share one
