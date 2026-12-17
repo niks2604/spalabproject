@@ -1,0 +1,7 @@
+# Host-side (producer + analysis). PyFlink runs inside the Flink containers
+# (apache-flink==1.18.1 is pinned in docker/flink/Dockerfile; it does not support host Python 3.12).
+confluent-kafka==2.3.0
+pandas==2.3.1
+pyarrow==16.1.0
+numpy==1.26.4
+matplotlib==3.8.2
