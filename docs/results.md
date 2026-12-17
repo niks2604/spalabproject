@@ -222,8 +222,7 @@ Phase II ran the same experiment through a real Kafka + Flink pipeline, with she
 Flink operator. Table T6 (`results/T6_sim_vs_flink_drops.csv`) compares the number of events
 dropped. The cluster column is one run per strategy (seed 42); "operator logic offline" runs the
 same operator class on the same stream outside the cluster for five seeds
-(`results/estimator_diagnostic.json`). **This table covers drop counts only. The measured
-T_acc and T_perf comparison needs the recovery strategies in the Flink job and was not built.**
+(`results/estimator_diagnostic.json`). The measured T_acc and T_perf, for recovery = resume only, follow in the next section.
 
 | strategy     |   simulator, seed 42 | simulator, 5 seeds   |   Flink cluster, seed 42 | operator logic offline, 5 seeds   |   Flink - simulator (seed 42) | Flink vs simulator mean   |
 |:-------------|---------------------:|:---------------------|-------------------------:|:----------------------------------|------------------------------:|:--------------------------|
@@ -239,6 +238,64 @@ number of events as the simulator to within one. The probabilistic strategies, `
 or tuning: it is the estimator lag analysed below. Ground-truth window counts from the Flink
 job match the simulator's exactly (2,220 cells, no differences), so the two systems count the
 same thing and the difference is in the shedding.
+
+## Simulated against measured: T_acc, T_perf, ratio (T6, F7)
+
+Built only from the existing A3 runs (recovery = resume, seed 42, one run per strategy), with
+`metrics.py`. Error per window = `window_error` of each strategy's `weighted` counts against
+the `backpressure` run's `count` (ground truth), top-20 keys, windows ending 10:10 to 12:00.
+Tables: `results/T6_sim_vs_measured.csv`, `results/T6_measured_latency.csv`; measured error
+series: `results/flink_error_<strategy>.csv`; figure: `figures/F7_sim_vs_flink_error_random.png`.
+Simulator cells are seed 42, with the 5-seed mean ± std in brackets.
+
+| strategy  | T_acc sim | T_acc measured | T_perf sim | T_perf measured (window) | ratio sim | ratio measured | peak error sim | peak error measured |
+|:----------|:----------|---------------:|:-----------|-------------------------:|:----------|---------------:|:---------------|--------------------:|
+| random    | 600 (600 ± 0) | 600 | 25 (26.2 ± 15.8) | 60 | 24.0 (18.9 ± 4.0) | 10.0 | 0.203 (0.197 ± 0.011) | 0.149 |
+| reweight  | 600 (588 ± 27) | 600 | 25 (26.2 ± 15.8) | 60 | 24.0 (18.5 ± 4.4) | 10.0 | 0.081 (0.084 ± 0.015) | 0.094 |
+| ratelimit | 600 (600 ± 0) | 600 | 31 (31.0 ± 0.0) | 60 | 19.4 (19.4 ± 0.0) | 10.0 | 0.206 (0.194 ± 0.015) | 0.191 |
+| value     | 600 (600 ± 0) | 600 | 31 (31.0 ± 0.0) | 0  | 19.4 (19.4 ± 0.0) | n/a  | 0.199 (0.193 ± 0.007) | 0.185 |
+
+**Measured T_acc is 600 s for all four strategies.** On a real Kafka + Flink pipeline the
+windowed result stays wrong for one window length after the burst ends, exactly as in the
+simulator. This is the central claim confirmed on real infrastructure (one seed per strategy).
+F7 shows the two error curves for `random`: same shape and same exit time (error back to zero
+10 minutes after burst end), but the measured plateau is lower (0.149 against 0.203) because
+the operator dropped fewer events (159 against 194, the estimator-lag finding above).
+`reweight` is the reverse, 0.094 measured against 0.081 simulated; one seed each, so the
+sign of that difference is not established.
+
+**Measured T_perf cannot be compared with the simulated one. Report both readings.**
+
+1. *Latency definition.* The per-(window, key) latency in `flink_latency_*.csv` is dominated
+   by key sparsity: a key's latest event can be minutes old, so its pre-burst p95 across keys is
+   about 9.6 s and T_perf is undefined. The usable window-level latency (emit time minus the
+   newest event in the window, i.e. the minimum over keys) exists only once per window, so its
+   resolution is 1 minute. The "60" in the table is therefore the first window after the burst,
+   not a 60 s measurement, and the ratio of 10.0 is 600/60 by construction. Do not read it as
+   a finding. A per-event rolling-30 s p95 (1 s resolution) gives T_perf 0 for all four.
+2. *Units.* The replay runs at 60x, so 2 s of SLA in simulated time is about 33 ms of wall
+   time, below the pipeline's noise floor (baseline window latency 0.34 to 0.37 wall s).
+   In **wall seconds** the measured pipeline is *better* than the simulator: peak window latency
+   1.7 to 2.7 s, at most 7 of 111 windows above 2 s, per-event p95 peaks of 1.1 to 1.8 s,
+   T_perf 0 at event resolution against 25 to 31 s simulated. In **simulated seconds** (x60) the
+   measured delays peak at 100 to 165 s against a modelled peak p95 of about 4 s, far worse.
+   Which reading applies depends on whether the 60x compression is treated as part of the
+   system; it is not resolved here.
+3. *Estimator lag in the headline metrics.* The prediction that `random` and `reweight`, by
+   under-shedding, would leave more backlog than the simulator is **not borne out** in measured
+   peak latency: `ratelimit`, which sheds exactly as many events as the simulator, peaks higher
+   (window 2.27 s, event 1.84 s) than `random` (2.74 s, 1.65 s) or `reweight` (2.48 s, 1.52 s) on
+   the event measure, and lower on the window measure. With one seed each and 1-minute window
+   resolution this is noise-level; no conclusion either way.
+
+Measured latency table (`results/T6_measured_latency.csv`):
+
+| strategy | baseline window latency (wall s) | peak window latency (wall s) | peak x60 (sim s) | peak per-event p95 (wall s) |
+|:--|--:|--:|--:|--:|
+| random | 0.37 | 2.74 | 165 | 1.65 |
+| reweight | 0.37 | 2.48 | 149 | 1.52 |
+| ratelimit | 0.36 | 2.27 | 136 | 1.84 |
+| value | 0.34 | 1.67 | 100 | 1.06 |
 
 ## Estimator lag: why probabilistic shedding does not transfer from simulation to a streaming operator
 

@@ -1,0 +1,5 @@
+strategy,baseline window latency (wall s),peak window latency (wall s),peak window latency x60 (simulated-time s),peak per-event p95 (wall s)
+random,0.37,2.74,165.0,1.65
+reweight,0.37,2.48,149.0,1.52
+ratelimit,0.36,2.27,136.0,1.84
+value,0.34,1.67,100.0,1.06

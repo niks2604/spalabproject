@@ -148,35 +148,88 @@ def t5():
           f"NYC: 8,690 events, capacity {slice_capacity():.2f}/s")
 
 
+MEASURED = ["random", "reweight", "ratelimit", "value"]      # backpressure is the ground truth
+ACCEL = 60.0                                                  # replay speed of the Flink runs
+
+
+def _measured_inputs():
+    """Top-20 keys (as in the simulator) and the trimmed window index of the Flink runs."""
+    from simulate import CFG, load_slice, inject_burst
+    ev, t0, _ = load_slice(CFG["dataset"], CFG["hours"], CFG["start"])
+    b0 = t0 + pd.Timedelta(minutes=CFG["burst_at_min"]); b1 = b0 + pd.Timedelta(minutes=CFG["burst_len_min"])
+    ev = inject_burst(ev, b0, b1, CFG["burst_mult"], np.random.default_rng(CFG["seed"]), CFG["burst_shape"])
+    keys = [str(k) for k in ev.key.value_counts().head(CFG["top_k"]).index]
+    return CFG, keys, t0, b0, b1
+
+
+def measured_run(strategy, keys, t0, b1, tau, sla):
+    """Measured T_acc / T_perf for one Flink run, with the metrics.py definitions.
+    error: window_error(truth = flink_test_backpressure `count`, test = this run's `weighted`),
+           top-20 keys, windows ending 10:10 to 12:00.
+    latency (a), per window: emit - max(produce) over ALL the window's events, i.e. the minimum of
+           the per-(window, key) latencies; one value per window, held between windows.
+    latency (b), per event: rolling 30 s p95 of produce->processed latency, one value per second."""
+    from metrics import window_error, t_acc, t_perf
+    w0, w1 = t0 + pd.Timedelta(minutes=10), t0 + pd.Timedelta(hours=2)
+
+    def piv(name, col):
+        f = pd.read_csv(f"{RES}/{name}.csv", parse_dates=["window_end"]); f["key"] = f.key.astype(str)
+        p = f.pivot(index="window_end", columns="key", values=col).reindex(columns=keys).fillna(0.0)
+        return p[(p.index >= w0) & (p.index <= w1)]
+
+    truth = piv("flink_test_backpressure", "count")
+    err = window_error(truth, piv(f"flink_test_{strategy}", "weighted").reindex(truth.index).fillna(0.0))
+    L = pd.read_csv(f"{RES}/flink_latency_{strategy}.csv", parse_dates=["window_end"])
+    wl = L.groupby("window_end").latency_ms.min() / 1000            # wall seconds, one per window
+    wl_s = wl.reindex(pd.date_range(wl.index.min(), wl.index.max(), freq="1s")).ffill()
+    E = pd.read_csv(f"{RES}/flink_events_{strategy}.csv"); E = E[E.admitted == 1]
+    E["t"] = pd.to_datetime(E.event_time_ms, unit="ms")
+    ep = (E.set_index("t").lat_ms.sort_index() / 1000).rolling("30s").quantile(0.95)
+    ep = ep.groupby(ep.index.floor("s")).last().reindex(pd.date_range(t0, w1, freq="1s")).ffill()
+    b0 = b1 - pd.Timedelta(minutes=2)
+    pre = wl[(wl.index >= w0) & (wl.index <= b0)]
+    burst = wl[(wl.index >= b0) & (wl.index <= b1 + pd.Timedelta(minutes=6))]
+    return dict(err=err, T_acc=t_acc(err, b1, tau), peak_err=float(err.max()),
+                T_perf_window=t_perf(wl_s, b1, sla), T_perf_event=t_perf(ep, b1, sla),
+                baseline_window_s=float(pre.median()), peak_window_s=float(burst.max()),
+                peak_event_p95_s=float(ep[(ep.index >= b0) & (ep.index <= b1 + pd.Timedelta(minutes=5))].max()))
+
+
 def t6():
-    """T6: simulated against measured DROP COUNTS (Phase II, A3). The measured T_acc / T_perf
-    comparison (A5) is not built; this table covers what A3 measured on the real cluster."""
-    print("T6  simulated vs measured drop counts (A3)")
-    flink = {s: f"{RES}/flink_events_{s}.csv" for s in SHED}
-    if not need(f"{RES}/grid_A.csv", f"{RES}/estimator_diagnostic.json", *flink.values()):
+    """T6: simulated against measured (Phase II). Simulator = results/grid_A.csv (resume, seed 42 on
+    the same stream as the Flink run; 5-seed mean +/- std in brackets). Measured = the A3 Flink runs."""
+    print("T6  simulated vs measured (A3 Flink runs, recovery = resume)")
+    flink = [f"{RES}/flink_{k}_{s}.csv" for s in SHED for k in ("test", "events", "latency")]
+    if not need(f"{RES}/grid_A.csv", "data/processed/nyc_events.parquet", *flink):
         return
-    import json
+    CFG, keys, t0, b0, b1 = _measured_inputs()
     a = pd.read_csv(f"{RES}/grid_A.csv"); a = a[a.recovery == "resume"]
-    diag = json.load(open(f"{RES}/estimator_diagnostic.json"))
-    off = {"backpressure": [0] * 5, "random": diag["op_random"], "reweight": diag["op_random"],
-           "ratelimit": diag["op_ratelimit"], "value": diag["op_value"]}
-    rows = []
-    for sh in SHED:
-        sim = a[a.shedding == sh].sort_values("seed").dropped
-        e = pd.read_csv(flink[sh])
-        fl = int((e.admitted == 0).sum())
-        s42 = int(a[(a.shedding == sh) & (a.seed == 42)].dropped.iloc[0])
-        rows.append({"strategy": sh, "simulator, seed 42": s42, "simulator, 5 seeds": pm(sim, 1),
-                     "Flink cluster, seed 42": fl, "operator logic offline, 5 seeds": pm(off[sh], 1),
-                     "Flink - simulator (seed 42)": f"{fl - s42:+d}",
-                     "Flink vs simulator mean": f"{100 * (fl - sim.mean()) / sim.mean():+.0f}%" if sim.mean() else "0"})
-    t = pd.DataFrame(rows)
-    t.to_csv(f"{RES}/T6_sim_vs_flink_drops.csv", index=False)
-    with open(f"{RES}/T6_sim_vs_flink_drops.md", "w") as f:
-        f.write(t.to_markdown(index=False))
-    print(t.to_string(index=False))
-    print("  note: random and reweight share one drop mask in the operator (same seeded RNG, same keep probability);")
-    print("  their gap to the simulator is the estimator-lag effect, see docs/results.md. Measured T_acc/T_perf (A5): not built.")
+    rows, wide, series = [], [], []
+    for sh in MEASURED:
+        m = measured_run(sh, keys, t0, b1, CFG["tau"], CFG["sla_s"])
+        g = a[a.shedding == sh]; g42 = g[g.seed == 42].iloc[0]
+        e = pd.read_csv(f"{RES}/flink_events_{sh}.csv"); drops = int((e.admitted == 0).sum())
+        ratio_m = m["T_acc"] / m["T_perf_window"] if m["T_perf_window"] and m["T_perf_window"] > 0 else np.nan
+        m["err"].rename("relative_error").rename_axis("window_end").reset_index().to_csv(f"{RES}/flink_error_{sh}.csv", index=False)
+        fmt = lambda x, nd=0: "n/a" if pd.isna(x) else f"{x:.{nd}f}"
+        rows.append({"strategy": sh,
+                     "T_acc sim": f"{g42.T_acc:.0f} ({pm(g.T_acc, 0)})", "T_acc measured": fmt(m["T_acc"]),
+                     "T_perf sim": f"{g42.T_perf:.0f} ({pm(g.T_perf, 1)})", "T_perf measured": fmt(m["T_perf_window"]),
+                     "T_perf measured, per-event p95": fmt(m["T_perf_event"]),
+                     "ratio sim": f"{g42.ratio:.1f} ({pm(g.ratio, 1)})", "ratio measured": fmt(ratio_m, 1),
+                     "dropped sim": f"{int(g42.dropped)} ({pm(g.dropped, 0)})", "dropped measured": drops,
+                     "peak error sim": f"{g42.peak_err:.3f} ({pm(g.peak_err, 3)})", "peak error measured": f"{m['peak_err']:.3f}"})
+        wide.append({"strategy": sh, "baseline window latency (wall s)": round(m["baseline_window_s"], 2),
+                     "peak window latency (wall s)": round(m["peak_window_s"], 2),
+                     "peak window latency x60 (simulated-time s)": round(m["peak_window_s"] * ACCEL, 0),
+                     "peak per-event p95 (wall s)": round(m["peak_event_p95_s"], 2)})
+    t = pd.DataFrame(rows); t.to_csv(f"{RES}/T6_sim_vs_measured.csv", index=False)
+    lat = pd.DataFrame(wide); lat.to_csv(f"{RES}/T6_measured_latency.csv", index=False)
+    with open(f"{RES}/T6_sim_vs_measured.md", "w") as f:
+        f.write(t.to_markdown(index=False) + "\n\n" + lat.to_markdown(index=False))
+    print(t.to_string(index=False)); print(); print(lat.to_string(index=False))
+    print("  simulator cells: seed 42 (5-seed mean ± std). Measured T_perf uses a 2 s SLA in WALL seconds;")
+    print("  at 60x replay the simulator's 2 s corresponds to about 33 ms of wall time, below the pipeline's noise floor.")
 
 
 def f3():
@@ -217,6 +270,32 @@ def f3():
     fig.tight_layout()
     fig.savefig(f"{FIG}/F3_tacc_vs_window.png"); plt.close(fig)
     print("  saved figures/F3_tacc_vs_window.png")
+
+
+def f7():
+    """F7: simulated and measured relative-error curves for random shedding, seed 42, resume.
+    Measured series = results/flink_error_random.csv (written by T6); simulated = simulate.run()."""
+    print("F7  simulated vs measured error curve, random shedding")
+    if not need(f"{RES}/flink_error_random.csv", "data/processed/nyc_events.parquet"):
+        return
+    from simulate import CFG, run
+    r = run({**CFG, "shedding": "random", "recovery": "resume"})
+    sim = r["err"]; b1 = r["burst_end"]
+    meas = pd.read_csv(f"{RES}/flink_error_random.csv", parse_dates=["window_end"]).set_index("window_end").relative_error
+    sim.rename("relative_error").rename_axis("window_end").reset_index().to_csv(f"{RES}/F7_sim_error_random.csv", index=False)
+    fig, ax = plt.subplots(figsize=(5.6, 3.7))
+    for ser, col, lab in [(sim, BLUE, "simulator"), (meas, ORANGE, "Flink (measured)")]:
+        ax.plot((ser.index - b1).total_seconds() / 60, ser.values, color=col, lw=2, label=lab)
+    ax.axvline(0, color=INK2, lw=0.8, ls=(0, (4, 3))); ax.axhline(CFG["tau"], color=INK2, lw=0.8, ls=":")
+    ax.text(0.3, CFG["tau"] + 0.004, "tau = 5%", fontsize=8, color=INK2)
+    ax.text(0.3, ax.get_ylim()[1] * 0.93, "burst end", fontsize=8, color=INK2)
+    ax.set_xlim(-12, 25); ax.set_xlabel("minutes after burst end"); ax.set_ylabel("relative error (top-20 keys)")
+    ax.set_title("Window error after load shedding: simulated and measured", loc="left", fontsize=10.5)
+    ax.legend(frameon=False)
+    ax.text(0, -0.24, "NYC 2024-01-15 10:00, 5x step burst, random shedding, seed 42, recovery = resume",
+            transform=ax.transAxes, fontsize=7.5, color=INK2)
+    fig.tight_layout(); fig.savefig(f"{FIG}/F7_sim_vs_flink_error_random.png"); plt.close(fig)
+    print("  saved figures/F7_sim_vs_flink_error_random.png")
 
 
 def f5():
@@ -286,7 +365,7 @@ def f5():
     print("  saved figures/F5_spike_latency_vs_error.png")
 
 
-SECTIONS = {"T1": t1, "T2": t2, "T5": t5, "T6": t6, "F3": f3, "F5": f5}
+SECTIONS = {"T1": t1, "T2": t2, "T5": t5, "T6": t6, "F3": f3, "F5": f5, "F7": f7}
 
 if __name__ == "__main__":
     for name in (sys.argv[1:] or list(SECTIONS)):

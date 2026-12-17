@@ -59,3 +59,10 @@
 ## T6
 - Covers drop counts only. Measured T_acc and T_perf from the Flink runs are not compared
   with the simulator (that is A5, which needs A4's recovery strategies and has not been built).
+
+## T6 extended (measured) and F7
+Measured T_acc = 600 s for all four strategies. Measured T_perf is reported three ways
+(window-level, per-event, x60) because the literal spec (p95 from `flink_latency_*`, per
+window-key) is unusable: key sparsity puts the pre-burst p95 near 9.6 s, so T_perf is NaN.
+Window-level latency (min over keys) has 1-minute resolution, so its "60 s" is the first
+post-burst window. Details in `docs/results.md`. No parameters were tuned.

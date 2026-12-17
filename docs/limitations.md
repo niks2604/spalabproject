@@ -19,24 +19,25 @@ tracks W. It is three things built on it:
   windowed result stays wrong for a full window length. The spike case is the clearest
   example: the latency excursion is brief, yet the full 600 s debt remains.
 
-## Phase II is incomplete: T_perf is still model-based
+## Phase II: measured T_acc, but T_perf is not comparable
 
-**Every T_perf in the reported results comes from the simulator's backlog model** (delay =
-backlog / capacity), not from a measured latency. A real Kafka + Flink pipeline was built and
-verified, and it did produce measured per-event and per-window latency for the five shedding
-strategies. But the comparison that would turn that into a simulated-versus-measured
-T_perf, T_acc and ratio was not built, because it depends on the recovery strategies in the
-Flink job (replay of dropped events by offset), which were not implemented. What Phase II
-did establish:
+A real Kafka + Flink pipeline was built and verified. For recovery = resume (one seed per
+strategy) **measured T_acc is 600 s for random, reweight, ratelimit and value**, matching the
+simulator (`results.md`, T6 and F7). What is *not* established:
 
-- the Flink ground-truth window counts match the simulator's exactly (111 windows × 20 keys,
-  no differences), so the two sides count the same thing;
-- the drop counts of `ratelimit` and `value` match the simulator within one event, and
-  `random` and `reweight` shed about 15% fewer (the estimator-lag finding in `results.md`).
+- **Measured T_perf.** Per-(window, key) latency is dominated by key sparsity, the usable
+  window-level latency has 1-minute resolution, and the 60x replay puts the 2 s SLA below the
+  pipeline's noise floor in simulated time while the pipeline looks better than the simulator in
+  wall time. The measured ratio (10.0) is an artifact of that resolution. The ratio
+  T_acc / T_perf, and every claim about how soon the latency alert clears, therefore still rests
+  on the modelled T_perf.
+- **Recovery strategies (repair, rebuild, hold) in Flink were not built**, so the recovery
+  comparison is simulator-only.
+- One seed per strategy; the simulator side has five.
 
-T_acc does not depend on the latency model, so the main T_acc results stand without Phase II.
-The ratio T_acc / T_perf, and every claim about how soon the latency alert clears, rests on the
-modelled T_perf.
+Also established: the Flink ground-truth window counts match the simulator's exactly (111
+windows x 20 keys), and the drop counts of `ratelimit` and `value` match within one event while
+`random` and `reweight` shed about 15% fewer (the estimator-lag finding in `results.md`).
 
 ## Limits of the Flink measurements, for when they are used
 
